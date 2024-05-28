@@ -933,6 +933,11 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             $folder->displayname = "Archive";
             $folder->type = SYNC_FOLDER_TYPE_USER_MAIL;
         }
+        else if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0) {
+            $folder->parentid = "0";
+            $folder->displayname = "Notes";
+            $folder->type = SYNC_FOLDER_TYPE_USER_NOTE;
+        }
         else {
             if (defined('IMAP_FOLDER_PREFIX') && strlen(IMAP_FOLDER_PREFIX) > 0) {
                 if (strcasecmp($fhir[0], IMAP_FOLDER_PREFIX) == 0) {
@@ -1082,6 +1087,10 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         $messages = array();
         $search = array();
         $this->imap_reopen_folder($imapid, true);
+
+        if ($imapid == "Notes"){
+            $cutoffdate= 1;
+        }
 
         if ($cutoffdate > 0) {
             // IMAP SINCE search criteria
@@ -1330,6 +1339,38 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
 
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage(): after thinking a bit we will use: %d", $bpReturnType));
 
+            // Handle NOTES retrieval
+            if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0) {
+
+                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage('%s','%s')", $folderid,  $id));
+                
+                $NoteMessage = new SyncNote();
+                $NoteMessage->asbody = new SyncBaseBody();
+        
+                $NoteMessage->asbody->type = 2;
+
+                // unset or empty category means we have to reset the color to yellow (3)
+                $NoteMessage->Color = isset($message->headers["x-note-color"])?intval($message->headers["X-Note-Color"]):3;
+                // $NoteMessage->categories
+
+                $bodyLength = strlen($textBody);
+
+                if ($bodyLength > 1){
+                    Utils::CheckAndFixEncoding($textBody);
+                    // $output->asbody->data = StringStreamWrapper::Open($textBody, ($bpReturnType == SYNC_BODYPREFERENCE_HTML));
+                    $NoteMessage->asbody->data = StringStreamWrapper::Open($textBody, ($bpReturnType == SYNC_BODYPREFERENCE_HTML));
+                    $NoteMessage->asbody->estimatedDataSize = $bodyLength;
+                }
+
+                // Set the note subject
+                $NoteMessage->subject = isset($message->headers["subject"]) ? $message->headers["subject"] : "";
+                $NoteMessage->lastmodified = isset($message->headers["date"]) ? $this->cleanupDate($message->headers["date"]) : null;
+                $NoteMessage->type = $bpReturnType; //'IPM.StickyNote';
+
+                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage(): NOTES result = '%s'", print_r($NoteMessage, true)));
+        
+                return $NoteMessage;
+            }
 
             $output = new SyncMail();
 
@@ -1822,9 +1863,10 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         $imapid = $this->getImapIdFromFolderId($folderid);
 
         $isdraftfolder = ($this->GetFolder($folderid)->type === SYNC_FOLDER_TYPE_DRAFTS);
+        $isnotesfolder = (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0);
 
         // 'draft'
-        if(!$id || $isdraftfolder) {
+        if((!$id && !$isnotesfolder) || $isdraftfolder) {
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->ChangeMessage(): Save Draft id: %s", $id));
 
             $id = $this->saveDraftMail($id, $message);
@@ -1860,6 +1902,89 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             }
             else {
                 throw new StatusException(sprintf("BackendIMAP->ChangeMessage(): Message is outside the sync range"), SYNC_STATUS_SYNCCANNOTBECOMPLETED);
+            }
+        }
+
+        // NOTES support
+        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0) {    
+    
+            $this->imap_reopen_folder($imapid);
+
+            $_body = stream_get_contents($message->asbody->data);
+            $finalHeaders = array();
+        
+            $finalHeaders["Content-Type"] = "text/html; charset=utf-8";
+            $finalHeaders["Content-Transfer-Encoding"] = "7bit";
+            $this->setFromHeaderValue($finalHeaders);
+            $finalHeaders["X-Uniform-Type-Identifier"] = "com.apple.mail-note";
+            $finalHeaders["Mime-Version"] = "1.0";
+            $finalHeaders["Date"] = strftime("%a, %d %B %Y %H:%M:%S %z");
+            $finalHeaders["Subject"] = $message->subject;
+            $finalHeaders["X-Universally-Unique-Identifier"] = sprintf ("%s-%s-%s-%s-%s", substr(uniqid(), 0, 8), substr(uniqid(), 8), substr(uniqid(), 8), substr(uniqid(), 8), substr(uniqid(), 1, 8)); //uniqid()."-".uniqid()."-".uniqid()."-".uniqid()."-".uniqid();// 5B20F060-7A65-4058-8655-E8E32E4FB797";
+            $finalHeaders["Message-Id"] = sprintf ("<%s-%s-%s-%s-%s@%s>", substr(uniqid(), 2, 8), substr(uniqid(), 8), substr(uniqid(), 7,4), substr(uniqid(), 6,4), uniqid(),$this->domain); //"<128CB7AA-2C4E-4DC3-AE01-F990EEAB7CF9@fammeijer.org>";
+            $this->setReturnPathValue($finalHeaders, getDefaultFromValue($this->username, $this->domain));
+            if (is_int ($message->Color)){
+                $finalHeaders["X-Note-Color"] = strval($message->Color);
+            }
+
+            $orgStatInfo = $this->StatMessage($folderid, $id);
+
+            // If we have a null ID then it's a new note;
+            if ($id) {
+                $_orgHeaders = @imap_fetchheader($this->mbox, $id, FT_UID);
+
+                // if (is_smime($_orgHeaders)) {
+                $mobj = new Mail_mimeDecode($_orgHeaders);
+                $headerObj =$mobj->decode(array('decode_headers' => 'utf-8', 'decode_bodies' => false, 'include_bodies' => false, 'rfc_822bodies' => true, 'charset' => 'utf-8'));
+                unset($mobj);
+
+                // Get data from original headers
+                // 
+                if (array_key_exists("x-uniform-type-identifier", $headerObj->headers)) {
+                    $finalHeaders["X-Uniform-Type-Identifier"] = $headerObj->headers["x-uniform-type-identifier"];
+                }
+                if (array_key_exists("content-transfer-encoding", $headerObj->headers)) {
+                    $finalHeaders["Content-Transfer-Encoding"] = $headerObj->headers["content-transfer-encoding"];
+                }
+                if (array_key_exists("x-universally-unique-identifier", $headerObj->headers)) {
+                    $finalHeaders["X-Universally-Unique-Identifier"] = $headerObj->headers["x-universally-unique-identifier"];
+                }
+                if (array_key_exists("message-id", $headerObj->headers)) {
+                    $finalHeaders["Message-Id"] = $headerObj->headers["message-id"];
+                }
+
+                // Modify a note -> delete the original message
+                $s1  = @imap_delete ($this->mbox, $id, FT_UID);
+                $s11 = @imap_setflag_full($this->mbox, $id, "\\Deleted", FT_UID);
+                $s2  = @imap_expunge($this->mbox);
+            }
+            
+            $_headers = "";
+
+            // Create string from headers array
+            foreach ($finalHeaders as $k => $v) {
+                if (strlen($_headers) > 0) {
+                    $_headers .= "\n";
+                }
+                $_headers .= "$k: $v";
+            }
+            
+            // Add the new message
+            if (!$this->addSentMessage($imapid, $_headers, $_body)){
+                ZLog::Write(LOGLEVEL_ERROR, sprintf("BackendIMAP->ChangeMessage(): Error failed to add new message"));
+            }
+
+            // Try to get the new message id
+            $check = imap_check($this->mbox);
+            $uid=imap_uid($this->mbox,$check->Nmsgs);
+
+            $statInfo =$this->StatMessage($folderid, $uid);
+
+            if ($id == 0) {
+                // Special case, there was no note before we need to return the new statInfo
+                return $statInfo;
+            }else{
+                return $orgStatInfo;
             }
         }
 
@@ -1917,7 +2042,7 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
 
         $imapid = $this->getImapIdFromFolderId($folderid);
         $uid = $this->getUidFromId($folderid, $id);
-        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_TRASH)) != 0) {
+        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_TRASH)) != 0 && strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) != 0) {
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->DeleteMessage('%s','%s') move message to trash folder", $folderid, $id));
             return $this->MoveMessage($folderid, $id, $this->create_name_folder(IMAP_FOLDER_TRASH), $contentparameters);
         }
