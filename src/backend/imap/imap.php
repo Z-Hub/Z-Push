@@ -58,6 +58,7 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
     private $excludedFolders;
     private static $mimeTypes = false;
     private $imapParams = array();
+    private $noteIds = array();             // imapid => (uid => id) of the notes
     private $imap_force_reopen = array();  // folders whose last fetch failed: next open gets a fresh SELECT
 
     private $dontStat = array();            //keys in this array represent mailboxes which can't be stat'd (ie, /NoSELECT status)
@@ -933,7 +934,7 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             $folder->displayname = "Archive";
             $folder->type = SYNC_FOLDER_TYPE_USER_MAIL;
         }
-        else if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0) {
+        else if ($this->isNotesFolder($imapid)) {
             $folder->parentid = "0";
             $folder->displayname = "Notes";
             $folder->type = SYNC_FOLDER_TYPE_USER_NOTE;
@@ -1088,8 +1089,9 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         $search = array();
         $this->imap_reopen_folder($imapid, true);
 
-        if ($imapid == "Notes"){
-            $cutoffdate= 1;
+        // notes have no sync window, the device expects all of them
+        if ($this->isNotesFolder($imapid)) {
+            $cutoffdate = 1;
         }
 
         if ($cutoffdate > 0) {
@@ -1157,6 +1159,12 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             }
         }
 
+        $isnotesfolder = $this->isNotesFolder($imapid);
+        if ($isnotesfolder && isset($this->noteIds[$imapid])) {
+            // forget the notes which are gone
+            $this->noteIds[$imapid] = array_intersect_key($this->noteIds[$imapid], array_column($overviews, null, "uid"));
+        }
+
         foreach ($overviews as $overview) {
             // Determine the message's date and apply the cutoff; if the overview's ->udate property is
             // not available, fall back to the "Date:" header as it appears in the email.
@@ -1222,6 +1230,12 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
                 }
                 else {
                     $message["draft"] = 0;
+                }
+
+                if ($isnotesfolder) {
+                    // an edited note keeps its id and gets a new uid
+                    $message["id"] = $this->getIdFromUid($imapid, $overview->uid);
+                    $message["mod"] = $overview->uid;
                 }
 
                 $messages[] = $message;
@@ -1339,37 +1353,26 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
 
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage(): after thinking a bit we will use: %d", $bpReturnType));
 
-            // Handle NOTES retrieval
-            if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0) {
-
-                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage('%s','%s')", $folderid,  $id));
-                
-                $NoteMessage = new SyncNote();
-                $NoteMessage->asbody = new SyncBaseBody();
-        
-                $NoteMessage->asbody->type = 2;
-
-                // unset or empty category means we have to reset the color to yellow (3)
-                $NoteMessage->Color = isset($message->headers["x-note-color"])?intval($message->headers["X-Note-Color"]):3;
-                // $NoteMessage->categories
-
-                $bodyLength = strlen($textBody);
-
-                if ($bodyLength > 1){
-                    Utils::CheckAndFixEncoding($textBody);
-                    // $output->asbody->data = StringStreamWrapper::Open($textBody, ($bpReturnType == SYNC_BODYPREFERENCE_HTML));
-                    $NoteMessage->asbody->data = StringStreamWrapper::Open($textBody, ($bpReturnType == SYNC_BODYPREFERENCE_HTML));
-                    $NoteMessage->asbody->estimatedDataSize = $bodyLength;
+            if ($this->isNotesFolder($imapid)) {
+                // devices expect html, a plain text note would lose its line breaks
+                $html = "";
+                Mail_mimeDecode::getBodyRecursive($message, "html", $html, true);
+                Utils::CheckAndFixEncoding($textBody);
+                if (strlen($html) == 0) {
+                    $textBody = nl2br(htmlspecialchars($textBody));
                 }
 
-                // Set the note subject
-                $NoteMessage->subject = isset($message->headers["subject"]) ? $message->headers["subject"] : "";
-                $NoteMessage->lastmodified = isset($message->headers["date"]) ? $this->cleanupDate($message->headers["date"]) : null;
-                $NoteMessage->type = $bpReturnType; //'IPM.StickyNote';
+                $note = new SyncNote();
+                $note->asbody = new SyncBaseBody();
+                $note->asbody->type = SYNC_BODYPREFERENCE_HTML;
+                $note->asbody->data = StringStreamWrapper::Open($textBody, true);
+                $note->asbody->estimatedDataSize = strlen($textBody);
+                $note->subject = isset($message->headers["subject"]) ? $message->headers["subject"] : "";
+                $note->lastmodified = isset($message->headers["date"]) ? $this->cleanupDate($message->headers["date"]) : null;
+                // yellow (3) is the default color
+                $note->Color = isset($message->headers["x-note-color"]) ? intval($message->headers["x-note-color"]) : 3;
 
-                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage(): NOTES result = '%s'", print_r($NoteMessage, true)));
-        
-                return $NoteMessage;
+                return $note;
             }
 
             $output = new SyncMail();
@@ -1797,6 +1800,9 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             $entry["mod"] = 0;
         }
         $entry["id"] = $this->getIdFromUid($imapid, $overview[0]->uid);
+        if ($this->isNotesFolder($imapid)) {
+            $entry["mod"] = $overview[0]->uid;
+        }
 
         // 'seen' aka 'read'
         if (isset($overview[0]->seen) && $overview[0]->seen) {
@@ -1863,10 +1869,13 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         $imapid = $this->getImapIdFromFolderId($folderid);
 
         $isdraftfolder = ($this->GetFolder($folderid)->type === SYNC_FOLDER_TYPE_DRAFTS);
-        $isnotesfolder = (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0);
+
+        if ($this->isNotesFolder($imapid)) {
+            return $this->saveNote($folderid, $id, $message, $contentparameters);
+        }
 
         // 'draft'
-        if((!$id && !$isnotesfolder) || $isdraftfolder) {
+        if(!$id || $isdraftfolder) {
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->ChangeMessage(): Save Draft id: %s", $id));
 
             $id = $this->saveDraftMail($id, $message);
@@ -1902,89 +1911,6 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             }
             else {
                 throw new StatusException(sprintf("BackendIMAP->ChangeMessage(): Message is outside the sync range"), SYNC_STATUS_SYNCCANNOTBECOMPLETED);
-            }
-        }
-
-        // NOTES support
-        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0) {    
-    
-            $this->imap_reopen_folder($imapid);
-
-            $_body = stream_get_contents($message->asbody->data);
-            $finalHeaders = array();
-        
-            $finalHeaders["Content-Type"] = "text/html; charset=utf-8";
-            $finalHeaders["Content-Transfer-Encoding"] = "7bit";
-            $this->setFromHeaderValue($finalHeaders);
-            $finalHeaders["X-Uniform-Type-Identifier"] = "com.apple.mail-note";
-            $finalHeaders["Mime-Version"] = "1.0";
-            $finalHeaders["Date"] = strftime("%a, %d %B %Y %H:%M:%S %z");
-            $finalHeaders["Subject"] = $message->subject;
-            $finalHeaders["X-Universally-Unique-Identifier"] = sprintf ("%s-%s-%s-%s-%s", substr(uniqid(), 0, 8), substr(uniqid(), 8), substr(uniqid(), 8), substr(uniqid(), 8), substr(uniqid(), 1, 8)); //uniqid()."-".uniqid()."-".uniqid()."-".uniqid()."-".uniqid();// 5B20F060-7A65-4058-8655-E8E32E4FB797";
-            $finalHeaders["Message-Id"] = sprintf ("<%s-%s-%s-%s-%s@%s>", substr(uniqid(), 2, 8), substr(uniqid(), 8), substr(uniqid(), 7,4), substr(uniqid(), 6,4), uniqid(),$this->domain); //"<128CB7AA-2C4E-4DC3-AE01-F990EEAB7CF9@fammeijer.org>";
-            $this->setReturnPathValue($finalHeaders, getDefaultFromValue($this->username, $this->domain));
-            if (is_int ($message->Color)){
-                $finalHeaders["X-Note-Color"] = strval($message->Color);
-            }
-
-            $orgStatInfo = $this->StatMessage($folderid, $id);
-
-            // If we have a null ID then it's a new note;
-            if ($id) {
-                $_orgHeaders = @imap_fetchheader($this->mbox, $id, FT_UID);
-
-                // if (is_smime($_orgHeaders)) {
-                $mobj = new Mail_mimeDecode($_orgHeaders);
-                $headerObj =$mobj->decode(array('decode_headers' => 'utf-8', 'decode_bodies' => false, 'include_bodies' => false, 'rfc_822bodies' => true, 'charset' => 'utf-8'));
-                unset($mobj);
-
-                // Get data from original headers
-                // 
-                if (array_key_exists("x-uniform-type-identifier", $headerObj->headers)) {
-                    $finalHeaders["X-Uniform-Type-Identifier"] = $headerObj->headers["x-uniform-type-identifier"];
-                }
-                if (array_key_exists("content-transfer-encoding", $headerObj->headers)) {
-                    $finalHeaders["Content-Transfer-Encoding"] = $headerObj->headers["content-transfer-encoding"];
-                }
-                if (array_key_exists("x-universally-unique-identifier", $headerObj->headers)) {
-                    $finalHeaders["X-Universally-Unique-Identifier"] = $headerObj->headers["x-universally-unique-identifier"];
-                }
-                if (array_key_exists("message-id", $headerObj->headers)) {
-                    $finalHeaders["Message-Id"] = $headerObj->headers["message-id"];
-                }
-
-                // Modify a note -> delete the original message
-                $s1  = @imap_delete ($this->mbox, $id, FT_UID);
-                $s11 = @imap_setflag_full($this->mbox, $id, "\\Deleted", FT_UID);
-                $s2  = @imap_expunge($this->mbox);
-            }
-            
-            $_headers = "";
-
-            // Create string from headers array
-            foreach ($finalHeaders as $k => $v) {
-                if (strlen($_headers) > 0) {
-                    $_headers .= "\n";
-                }
-                $_headers .= "$k: $v";
-            }
-            
-            // Add the new message
-            if (!$this->addSentMessage($imapid, $_headers, $_body)){
-                ZLog::Write(LOGLEVEL_ERROR, sprintf("BackendIMAP->ChangeMessage(): Error failed to add new message"));
-            }
-
-            // Try to get the new message id
-            $check = imap_check($this->mbox);
-            $uid=imap_uid($this->mbox,$check->Nmsgs);
-
-            $statInfo =$this->StatMessage($folderid, $uid);
-
-            if ($id == 0) {
-                // Special case, there was no note before we need to return the new statInfo
-                return $statInfo;
-            }else{
-                return $orgStatInfo;
             }
         }
 
@@ -2042,7 +1968,7 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
 
         $imapid = $this->getImapIdFromFolderId($folderid);
         $uid = $this->getUidFromId($folderid, $id);
-        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_TRASH)) != 0 && strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) != 0) {
+        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_TRASH)) != 0 && !$this->isNotesFolder($imapid)) {
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->DeleteMessage('%s','%s') move message to trash folder", $folderid, $id));
             return $this->MoveMessage($folderid, $id, $this->create_name_folder(IMAP_FOLDER_TRASH), $contentparameters);
         }
@@ -3740,6 +3666,133 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
     }
 
     /**
+     * Saves a note the way Apple Notes stores it over IMAP.
+     * IMAP messages can't be changed, an edited note replaces the original.
+     *
+     * @param string              $folderid             id of the notes folder
+     * @param string              $id                   id of the note, false for a new one
+     * @param SyncNote            $note                 note sent by the device
+     * @param ContentParameters   $contentparameters
+     *
+     * @access private
+     * @return array/boolean                stat of the saved note, false on error
+     */
+    private function saveNote($folderid, $id, $note, $contentparameters) {
+        $imapid = $this->getImapIdFromFolderId($folderid);
+        $uid = $id ? $this->getUidFromId($folderid, $id) : 0;
+
+        // keep what the device left out
+        if ($id && (!isset($note->subject) || !isset($note->asbody->data))) {
+            $original = $this->GetMessage($folderid, $id, $contentparameters);
+            if (!$original) {
+                return false;
+            }
+            $note->subject = isset($note->subject) ? $note->subject : $original->subject;
+            $note->asbody = isset($note->asbody->data) ? $note->asbody : $original->asbody;
+        }
+
+        $noteid = $id ?: $this->formatUuid(bin2hex(random_bytes(16)));
+        $headers = array(
+            "X-Uniform-Type-Identifier" => "com.apple.mail-note",
+            "X-Universally-Unique-Identifier" => $noteid,
+            "Message-Id" => sprintf("<%s@%s>", $this->formatUuid(bin2hex(random_bytes(16))), $this->domain ?: gethostname()),
+        );
+
+        mb_internal_encoding("UTF-8");
+        $this->setFromHeaderValue($headers);
+        $headers["Subject"] = mb_encode_mimeheader(preg_replace("/[\r\n]+/", " ", (string) $note->subject));
+        $headers["Date"] = date("r");
+        $headers["Mime-Version"] = "1.0";
+        $isplain = isset($note->asbody->type) && $note->asbody->type == SYNC_BODYPREFERENCE_PLAIN;
+        $headers["Content-Type"] = ($isplain ? "text/plain" : "text/html") . "; charset=utf-8";
+        $headers["Content-Transfer-Encoding"] = "quoted-printable";
+        if (is_int($note->Color)) {
+            $headers["X-Note-Color"] = $note->Color;
+        }
+
+        $header = "";
+        foreach ($headers as $k => $v) {
+            $header .= ($header == "" ? "" : "\n") . "$k: $v";
+        }
+        $body = isset($note->asbody->data) ? stream_get_contents($note->asbody->data) : "";
+        $body = quoted_printable_encode(preg_replace("/\r\n|\r|\n/", "\r\n", $body));
+
+        $this->imap_reopen_folder($imapid);
+        // save first, so the original is still there if the server refuses the new one
+        if (!$this->addSentMessage($imapid, $header, $body)) {
+            ZLog::Write(LOGLEVEL_ERROR, sprintf("BackendIMAP->saveNote('%s','%s'): could not save the note: %s", $folderid, $id, imap_last_error()));
+            return false;
+        }
+        if ($uid) {
+            @imap_delete($this->mbox, $uid, FT_UID);
+            @imap_expunge($this->mbox);
+            unset($this->noteIds[$imapid][$uid]);
+        }
+
+        return $this->StatMessage($folderid, $noteid);
+    }
+
+    /**
+     * Returns the id of a note: the UUID it keeps when it's edited, while its uid changes.
+     * With a new id the device loses what the user types in the open note after the first save.
+     *
+     * @param string              $imapid               imap id of the notes folder
+     * @param string              $uid                  imap uid of the note
+     *
+     * @access private
+     * @return string
+     * @throws StatusException                          if the header can't be read
+     */
+    private function getNoteId($imapid, $uid) {
+        if (!isset($this->noteIds[$imapid][$uid])) {
+            $this->imap_reopen_folder($imapid);
+            $header = @imap_fetchheader($this->mbox, $uid, FT_UID);
+            if (!$header) {
+                throw new StatusException(sprintf("BackendIMAP->getNoteId('%s','%s'): could not read the header: %s", $imapid, $uid, imap_last_error()), SYNC_ITEMOPERATIONSSTATUS_SERVERERROR);
+            }
+
+            if (preg_match("/^X-Universally-Unique-Identifier:\s*([\w-]{1,64})\s*$/mi", $header, $matches)) {
+                $id = $matches[1];
+            }
+            else {
+                $id = $this->formatUuid(md5($header));
+            }
+            // a copy of a note has the same UUID
+            if (isset($this->noteIds[$imapid]) && in_array($id, $this->noteIds[$imapid], true)) {
+                $id = $this->formatUuid(md5($uid . $header));
+            }
+            $this->noteIds[$imapid][$uid] = $id;
+        }
+
+        return $this->noteIds[$imapid][$uid];
+    }
+
+    /**
+     * Formats 32 hex digits as UUID
+     *
+     * @param string              $hex
+     *
+     * @access private
+     * @return string
+     */
+    private function formatUuid($hex) {
+        return strtoupper(vsprintf("%s%s-%s-%s-%s-%s%s%s", str_split($hex, 4)));
+    }
+
+    /**
+     * Check if the imap folder is the notes folder (IMAP_FOLDER_NOTE)
+     *
+     * @param string              $imapid               imap id of the folder
+     *
+     * @access private
+     * @return boolean                      if notes folder
+     */
+    private function isNotesFolder($imapid) {
+        // IMAP_FOLDER_NOTE is missing from config files written before notes support
+        return defined('IMAP_FOLDER_NOTE') && strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_NOTE)) == 0;
+    }
+
+    /**
      * Check if folder is the drafts folder
      *
      * @param string              $folderid             id of the folder
@@ -3766,6 +3819,15 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
      */
     public function getUidFromId($folderid, $id) {
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->getUidFromId('%s','%s')", $folderid, $id));
+
+        $imapid = $this->getImapIdFromFolderId($folderid);
+        if ($this->isNotesFolder($imapid)) {
+            if (!isset($this->noteIds[$imapid]) || !in_array($id, $this->noteIds[$imapid], true)) {
+                $this->GetMessageList($folderid, 0);
+            }
+            // 0 is never a valid uid
+            return isset($this->noteIds[$imapid]) ? (int) array_search($id, $this->noteIds[$imapid], true) : 0;
+        }
 
         $uid = $id;
         $messages[] = array();
@@ -3797,6 +3859,10 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
      */
     protected function getIdFromUid($imapid, $uid) {
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->getIdFromUid('%s','%s')", $imapid, $uid));
+
+        if ($this->isNotesFolder($imapid)) {
+            return $this->getNoteId($imapid, $uid);
+        }
 
         $id = $uid;
 
