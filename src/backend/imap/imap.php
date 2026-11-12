@@ -2847,7 +2847,20 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         }
 
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->sendMessage(): SendingMail with %s", $sendingMethod));
-        $mail = Mail::factory($sendingMethod, $sendingMethod == "mail" ? "-f " . $fromaddr : $imap_smtp_params);
+        // Prevent sendmail argument injection through a crafted From header: the envelope sender
+        // used as the -f option must be a plain, valid email address (no whitespace, no leading
+        // '-'), otherwise a value like '"x" -X/path@h.com' would reach sendmail as a standalone
+        // option. PHP mail()'s escapeshellcmd on additional_params does not stop this.
+        if ($sendingMethod == "mail") {
+            $mailParams = "";
+            if ($fromaddr !== "" && $fromaddr[0] !== "-" && !preg_match('/\\s/', $fromaddr) && filter_var($fromaddr, FILTER_VALIDATE_EMAIL)) {
+                $mailParams = "-f " . $fromaddr;
+            }
+        }
+        else {
+            $mailParams = $imap_smtp_params;
+        }
+        $mail = Mail::factory($sendingMethod, $mailParams);
         $send = $mail->send($recipients, $headers, $body);
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->sendMessage(): send return value %s", $send));
 
