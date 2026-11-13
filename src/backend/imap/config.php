@@ -50,6 +50,13 @@ define('IMAP_AUTOSEEN_ON_DELETE', false);
 define('IMAP_USE_IDLE', false);
 
 
+// Honor server-side rate-limit hints ("Too many requests, retry in N seconds"):
+//      fetch paths sleep the requested cooldown (capped at 60s), re-open the folder and retry once.
+//      When false (default), rate-limited fetches fail or skip as before - the hint is
+//      server-specific and sleeping can stall a Sync request for up to 60s per message.
+define('IMAP_RATELIMIT_BACKOFF', false);
+
+
 // IMPORTANT: BASIC IMAP FOLDERS [ask your mail admin]
         // We can have diferent cases (case insensitive):
         // 1.
