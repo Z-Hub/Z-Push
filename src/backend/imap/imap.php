@@ -2848,12 +2848,10 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
 
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->sendMessage(): SendingMail with %s", $sendingMethod));
         // Prevent sendmail argument injection through a crafted From header: the envelope sender
-        // used as the -f option must be a plain, valid email address (no whitespace, no leading
-        // '-'), otherwise a value like '"x" -X/path@h.com' would reach sendmail as a standalone
-        // option. PHP mail()'s escapeshellcmd on additional_params does not stop this.
+        // used as the -f option must be a single email address (no whitespace, no leading '-').
         if ($sendingMethod == "mail") {
             $mailParams = "";
-            if ($fromaddr !== "" && $fromaddr[0] !== "-" && !preg_match('/\\s/', $fromaddr) && filter_var($fromaddr, FILTER_VALIDATE_EMAIL)) {
+            if ($fromaddr !== "" && $fromaddr[0] !== "-" && strpos($fromaddr, ",") === false && !preg_match('/\\s/', $fromaddr)) {
                 $mailParams = "-f " . $fromaddr;
             }
         }
