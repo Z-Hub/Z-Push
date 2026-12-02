@@ -701,7 +701,7 @@ class ZPushAdminCLI {
                 $usr, "\t",
                 $lastsync, "\t",
                 ($device->GetDeviceType() !== ASDevice::UNDEFINED ? $device->GetDeviceType() : "unknown"), "\t",
-                ($device->GetDeviceUserAgent()!== ASDevice::UNDEFINED ? $device->GetDeviceUserAgent() : "unknown"), "\t",
+                ($device->GetDeviceUserAgent()!== ASDevice::UNDEFINED ? self::removeControlChars($device->GetDeviceUserAgent()) : "unknown"), "\t",
                 $device->GetDeviceModel(), "\t",
                 $device->GetDeviceOS(), "\t",
                 ($device->GetASVersion() ? $device->GetASVersion() : "unknown"), "\t",
@@ -1356,7 +1356,7 @@ class ZPushAdminCLI {
         echo "-----------------------------------------------------\n";
         echo "DeviceId:\t\t$deviceId\n";
         echo "Device type:\t\t". ($device->GetDeviceType() !== ASDevice::UNDEFINED ? $device->GetDeviceType() : "unknown") ."\n";
-        echo "UserAgent:\t\t".($device->GetDeviceUserAgent()!== ASDevice::UNDEFINED ? $device->GetDeviceUserAgent() : "unknown") ."\n";
+        echo "UserAgent:\t\t".($device->GetDeviceUserAgent()!== ASDevice::UNDEFINED ? self::removeControlChars($device->GetDeviceUserAgent()) : "unknown") ."\n";
         // TODO implement $device->GetDeviceUserAgentHistory()
 
         if (!self::$shared) {
@@ -1670,5 +1670,20 @@ class ZPushAdminCLI {
             }
             printf("\n%s\n\n", $dashes);
         }
+    }
+
+    /**
+     * Removes control characters from a string, to be used before it is 
+     * printed to the terminal.
+     *
+     * @param string $string
+     *
+     * @psalm-taint-escape html
+     * @psalm-taint-escape has_quotes
+     *
+     * @return string
+     */
+    static private function removeControlChars($string) {
+        return preg_replace('/[\x00-\x1F\x7F]/', '', (string) $string);
     }
 }

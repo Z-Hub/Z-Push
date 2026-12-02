@@ -34,11 +34,13 @@ print("Starting the filestate to database migration script." . PHP_EOL);
 
 try {
     if (php_sapi_name() != "cli") {
-        die("This script can only be called from the CLI.");
+        fwrite(STDERR, "This script can only be called from the CLI.\n");
+        exit(1);
     }
 
     if (!defined('ZPUSH_BASE_PATH') || !file_exists(ZPUSH_BASE_PATH . "/config.php")) {
-        die("ZPUSH_BASE_PATH not set correctly or no config.php file found\n");
+        fwrite(STDERR, "ZPUSH_BASE_PATH not set correctly or no config.php file found\n");
+        exit(1);
     }
 
     define('BASE_PATH_CLI',  ZPUSH_BASE_PATH ."/");
@@ -51,7 +53,8 @@ try {
 
 
     if (STATE_MACHINE != 'FILE') {
-        die(sprintf("Only migration from 'FILE' StateMachine is possible. Your STATE_MACHINE setting is '%s'. Please modify your config.php.%s", STATE_MACHINE, PHP_EOL));
+        fwrite(STDERR, sprintf("Only migration from 'FILE' StateMachine is possible. Your STATE_MACHINE setting is '%s'. Please modify your config.php.%s", STATE_MACHINE, PHP_EOL));
+        exit(1);
     }
 
     printf("Also check the logfile at %s for more information.%s", LOGFILE, PHP_EOL);
@@ -66,7 +69,8 @@ try {
     $migrate->DoMigration();
 }
 catch (ZPushException $zpe) {
-    die(get_class($zpe) . ": ". $zpe->getMessage() . "\n");
+    fwrite(STDERR, get_class($zpe) . ": ". $zpe->getMessage() . "\n");
+    exit(1);
 }
 
 sprintf("terminated%s", PHP_EOL);
@@ -94,7 +98,8 @@ class StateMigratorFileToDB {
             }
         }
         catch (ZPushException $ex) {
-            die(get_class($ex) . ": ". $ex->getMessage() . PHP_EOL);
+            fwrite(STDERR, get_class($ex) . ": ". $ex->getMessage() . PHP_EOL);
+            exit(1);
         }
         return true;
     }
@@ -148,7 +153,8 @@ class StateMigratorFileToDB {
         }
         catch (ZPushException $ex) {
             print (PHP_EOL . "Something went wrong during the migration. The script will now exit." . PHP_EOL);
-            die(get_class($ex) . ": ". $ex->getMessage() . PHP_EOL);
+            fwrite(STDERR, get_class($ex) . ": ". $ex->getMessage() . PHP_EOL);
+            exit(1);
         }
         $timeSpent = gmdate("H:i:s", time() - $starttime);
         printf(PHP_EOL ."StateMigratorFileToDB->DoMigration(): Migration completed successfuly. Migrated %d devices with %d states in %s.".PHP_EOL.PHP_EOL, $deviceCount, $stateCount, $timeSpent);
