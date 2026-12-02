@@ -24,7 +24,8 @@
  ************************************************/
 
 if (count($argv) < 2) {
-    die("\tUsage: printwbmxl.php WBXML-INPUT-HERE or PATH-TO-FILE\n\n");
+    fwrite(STDERR, "\tUsage: printwbmxl.php WBXML-INPUT-HERE or PATH-TO-FILE\n\n");
+    exit(1);
 }
 $wbxml64 = is_file($argv[1]) ? realpath($argv[1]) : $argv[1];
 chdir(__DIR__);
@@ -66,7 +67,8 @@ $wxbml = is_file($wbxml64) ? fopen($wbxml64, 'r+') : StringStreamWrapper::Open($
 $base64filter = stream_filter_append($wxbml, 'convert.base64-decode');
 $decoder = new WBXMLDecoder($wxbml);
 if (! $decoder->IsWBXML()) {
-    die("input is not WBXML as base64\n\n");
+    fwrite(STDERR, "input is not WBXML as base64\n\n");
+    exit(1);
 }
 
 echo "\n";
