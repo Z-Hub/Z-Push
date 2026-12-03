@@ -51,7 +51,8 @@ try {
     }
 
     if (!defined('ZPUSH_BASE_PATH') || !file_exists(ZPUSH_BASE_PATH . "/config.php")) {
-        die("ZPUSH_BASE_PATH not set correctly or no config.php file found\n");
+        fwrite(STDERR, "ZPUSH_BASE_PATH not set correctly or no config.php file found\n");
+        exit(1);
     }
 
     define('BASE_PATH_CLI',  ZPUSH_BASE_PATH ."/");

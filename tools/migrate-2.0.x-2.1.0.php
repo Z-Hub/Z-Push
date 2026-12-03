@@ -34,11 +34,15 @@ define('ZPUSH_BASE_PATH', "../src");
  * MAIN
 */
 try {
-    if (php_sapi_name() != "cli")
-        die("This script can only be called from the CLI.");
+    if (php_sapi_name() != "cli") {
+        fwrite(STDERR, "This script can only be called from the CLI.\n");
+        exit(1);
+    }
 
-    if (!defined('ZPUSH_BASE_PATH') || !file_exists(ZPUSH_BASE_PATH . "/config.php"))
-        die("ZPUSH_BASE_PATH not set correctly or no config.php file found\n");
+    if (!defined('ZPUSH_BASE_PATH') || !file_exists(ZPUSH_BASE_PATH . "/config.php")) {
+        fwrite(STDERR, "ZPUSH_BASE_PATH not set correctly or no config.php file found\n");
+        exit(1);
+    }
 
     define('BASE_PATH_CLI',  ZPUSH_BASE_PATH ."/");
     set_include_path(get_include_path() . PATH_SEPARATOR . ZPUSH_BASE_PATH);
@@ -71,7 +75,8 @@ try {
     $migrate->DoMigration();
 }
 catch (ZPushException $zpe) {
-    die(get_class($zpe) . ": ". $zpe->getMessage() . "\n");
+    fwrite(STDERR, get_class($zpe) . ": ". $zpe->getMessage() . "\n");
+    exit(1);
 }
 
 echo "terminated\n";
