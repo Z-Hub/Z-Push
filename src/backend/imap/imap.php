@@ -2674,7 +2674,17 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         }
 
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->sendMessage(): SendingMail with %s", $sendingMethod));
-        $mail = Mail::factory($sendingMethod, $sendingMethod == "mail" ? "-f " . $fromaddr : $imap_smtp_params);
+        // pass the envelope sender only when it is a single plain address
+        if ($sendingMethod == "mail") {
+            $mailParams = "";
+            if ($fromaddr !== "" && $fromaddr[0] !== "-" && strpos($fromaddr, ",") === false && !preg_match('/\\s/', $fromaddr)) {
+                $mailParams = "-f " . $fromaddr;
+            }
+        }
+        else {
+            $mailParams = $imap_smtp_params;
+        }
+        $mail = Mail::factory($sendingMethod, $mailParams);
         $send = $mail->send($recipients, $headers, $body);
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->sendMessage(): send return value %s", $send));
 
