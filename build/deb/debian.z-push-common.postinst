@@ -3,12 +3,29 @@
 #
 # see: dh_installdeb(1)
 
+set_perms() {
+        USER=$1
+        GROUP=$2
+        MODE=$3
+        FILE=$4
+        if ! dpkg-statoverride --list $FILE > /dev/null 2>&1; then
+                chown -R $USER:$GROUP $FILE
+                chmod -R $MODE $FILE
+        fi
+}
+
 case "$1" in
     configure)
-        YELLOW='\033[0;33m'
-        NC='\033[0m' # No Color
-        echo -e "${YELLOW}When upgrading from Z-Push 2.0, 2.1 or 2.2 you need to run 'z-push-admin -a fixstates'.\n
-More information at https://wiki.z-hub.io/x/R4Ea${NC}\n"
+        # The state and log directories must be writable by the web server user.
+        # www-data is used by apache2, nginx and lighttpd on Debian and Ubuntu.
+        # Use dpkg-statoverride to set a different owner.
+        set_perms www-data www-data 700 /var/lib/z-push
+        set_perms www-data www-data 700 /var/log/z-push
+
+        if [ -n "$2" ]; then
+            echo "Z-Push upgraded from $2. Check the upgrade notes:"
+            echo "https://github.com/Z-Hub/Z-Push/wiki/Installation-from-source#upgrade"
+        fi
     ;;
 
     abort-upgrade|abort-remove|abort-deconfigure)

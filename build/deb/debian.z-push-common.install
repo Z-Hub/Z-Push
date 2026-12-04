@@ -4,6 +4,7 @@ include            /usr/share/z-push/
 index.php          /usr/share/z-push/
 lib                /usr/share/z-push/
 vendor             /usr/share/z-push/
+version            /usr/share/z-push/
 version.php        /usr/share/z-push/
 z-push-admin.php   /usr/share/z-push/
 z-push-top.php     /usr/share/z-push/

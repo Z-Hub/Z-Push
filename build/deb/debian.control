@@ -1,14 +1,17 @@
 Source: z-push
 Section: web
 Priority: extra
-Maintainer: Sebastian Kummer <sebastian@z-push.org>
-Build-Depends: debhelper (>= 8.0.0)
-Standards-Version: 3.9.4
-Homepage: http://z-push.org
+Maintainer: Mat Wilson <65836048+matidau@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://z-push.org
+Vcs-Browser: https://github.com/Z-Hub/Z-Push
+Vcs-Git: https://github.com/Z-Hub/Z-Push.git
 
 Package: z-push-common
 Architecture: all
-Depends: ${misc:Depends}, php (>= 5.4) | php5 (>= 5.4) , php-cli | php5-cli, php-soap, ${dist:Depends}
+Depends: ${misc:Depends}, php-cli (>= 2:8.3), php-mbstring, php-soap, php-xml
 Conflicts: d-push, z-push
 Replaces: d-push, z-push
 Description: open source implementation of the ActiveSync protocol
@@ -20,13 +23,13 @@ Description: open source implementation of the ActiveSync protocol
 
 Package: z-push-backend-caldav
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-curl | php5-curl, libawl-php
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-curl, php-xml, libawl-php
 Description: Z-Push caldav backend
  Backend for Z-Push, that adds the ability to connect to a caldav server
 
 Package: z-push-backend-carddav
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-curl | php5-curl, php-xml | php5-xsl
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-curl, php-xml
 Description: Z-Push carddav backend
  Backend for Z-Push, that adds the ability to connect to a carddav server
 
@@ -38,39 +41,18 @@ Description: Z-Push combined backend
 
 Package: z-push-backend-imap
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-imap | php5-imap, libawl-php
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version})
+Suggests: php-imap
 Description: Z-Push imap backend
- Backend for Z-Push, that adds the ability to connect to a imap server
+ Backend for Z-Push, that adds the ability to connect to a imap server.
+ Uses PHP's imap extension when it is installed, otherwise the bundled
+ php-imap2 library.
 
 Package: z-push-backend-ldap
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-ldap | php5-ldap
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-ldap
 Description: Z-Push ldap backend
  Backend for Z-Push, that adds the ability to connect to a ldap server
-
-Package: z-push-backend-kopano
-Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php7-mapi | php5-mapi
-Description: Z-Push Kopano backend
- Backend for Z-Push, that adds the ability to connect to a Kopano server
-
-Package: z-push-kopano
-Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), z-push-backend-kopano (= ${binary:Version}), z-push-ipc-sharedmemory (= ${binary:Version})
-Description: Z-Push for Kopano
- Z-Push for Kopano meta package
-
-Package: z-push-kopano-gabsync
-Architecture: all
-Depends: ${misc:Depends}, z-push-backend-kopano (= ${binary:Version}), php7-mapi | php5-mapi
-Description: GAB sync for Kopano
- Synchronizes the global address book for the Kopano Outlook Extension
-
-Package: z-push-kopano-gab2contacts
-Architecture: all
-Depends: ${misc:Depends}, z-push-backend-kopano (= ${binary:Version}), php7-mapi | php5-mapi
-Description: GAB sync into a contacts folder for Kopano
- Synchronizes the global address book into a contacts folder
 
 Package: z-push-ipc-sharedmemory
 Architecture: all
@@ -80,37 +62,38 @@ Description: Z-Push ipc shared memory provider
 
 Package: z-push-ipc-memcached
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-memcached | php5-memcached
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-memcached
 Description: Z-Push ipc memcached provider
  Provider for Z-Push, that adds the ability to use ipc memcached
 
 Package: z-push-backend-galsearch-ldap
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-ldap | php5-ldap
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-ldap
 Description: Z-Push searchldap backend
  Backend for Z-Push, that adds the ability to search a ldap server
 
 Package: z-push-state-sql
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-mysql | php5-mysql
-Description: Z-Push mysql state backend
- Backend for Z-Push, that adds the ability to save states in a mysql database
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), php-mysql | php-pgsql
+Description: Z-Push SQL state backend
+ Backend for Z-Push, that adds the ability to save states in a MySQL/MariaDB
+ or PostgreSQL database
 
 Package: z-push-autodiscover
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), z-push-backend-caldav | z-push-backend-carddav | z-push-backend-combined | z-push-backend-imap | z-push-backend-ldap | z-push-backend-kopano, php-xml
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), z-push-backend-caldav | z-push-backend-carddav | z-push-backend-combined | z-push-backend-imap | z-push-backend-ldap, php-xml
 Description: Z-Push autodiscover
  Autodiscover for Z-Push backends
 
 Package: z-push-config-apache
 Architecture: all
-Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), apache2, libapache2-mod-php | libapache2-mod-php5
+Depends: ${misc:Depends}, z-push-common (= ${binary:Version}), apache2, libapache2-mod-php | php-fpm
 Description: Z-Push apache configuration
  Z-push apache configuration files
 
 Package: z-push-config-apache-autodiscover
 Architecture: all
-Depends: ${misc:Depends}, z-push-autodiscover (= ${binary:Version}), apache2, libapache2-mod-php | libapache2-mod-php5
+Depends: ${misc:Depends}, z-push-autodiscover (= ${binary:Version}), apache2, libapache2-mod-php | php-fpm
 Description: Z-Push autodiscover apache configuration
  Z-push autodiscover apache configuration files
 
