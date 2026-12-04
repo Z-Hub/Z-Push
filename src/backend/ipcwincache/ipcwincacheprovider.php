@@ -7,6 +7,7 @@
 * Created   :   04.12.2017
 *
 * Copyright 2017 messageconcept GmbH
+* Copyright 2026 Mat Wilson
 *
 * This program is free software: you can redistribute it and/or modify
 * it under the terms of the GNU Affero General Public License, version 3,

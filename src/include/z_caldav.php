@@ -9,6 +9,7 @@
 *
 * Copyright Andrew McMillan (original caldav-client-v2.php), Jean-Louis Dupond (cURL code), xbgmsharp (bugfixes)
 * Copyright Thorsten Köster
+* Copyright 2026 Mat Wilson
 * License   GNU LGPL version 3 or later (http://www.gnu.org/licenses/lgpl-3.0.txt)
 */
 
