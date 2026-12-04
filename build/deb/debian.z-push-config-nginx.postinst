@@ -29,8 +29,8 @@ case "$1" in
         set_perms $USER $GROUP 700 /var/log/z-push
 
         if [ -f /etc/nginx/sites-available/z-push.conf ]; then
-            ln -s /etc/nginx/sites-available/z-push.conf /etc/nginx/sites-enabled/
-            service nginx reload
+            ln -sf /etc/nginx/sites-available/z-push.conf /etc/nginx/sites-enabled/
+            service nginx reload || true
         fi
         ;;
 

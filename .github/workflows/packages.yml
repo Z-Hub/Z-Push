@@ -1,0 +1,156 @@
+name: Packages
+
+# Builds the .deb and .rpm packages (build/build-packages.sh), test-installs them
+# and attaches them to the GitHub release.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build, e.g. 2.8.0 (empty: build the selected branch, no upload)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build packages
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+
+      # A tag from before the packaging was updated has older files in build/:
+      # use the packaging from the commit this workflow runs from.
+      - name: Checkout packaging
+        uses: actions/checkout@v5
+        with:
+          path: pkgtools
+          sparse-checkout: build
+
+      - name: Use current packaging
+        run: |
+          rm -rf build/deb build/rpm build/build-packages.sh
+          cp -a pkgtools/build/deb pkgtools/build/rpm pkgtools/build/build-packages.sh build/
+          rm -rf pkgtools
+
+      - name: Version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          VERSION="${TAG:-$(head -n1 src/version)}"
+          case "$VERSION" in
+            ''|*[!0-9.]*) echo "::error::Invalid version '$VERSION'"; exit 1 ;;
+          esac
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debhelper dpkg-dev rpm
+
+      - name: Build .deb packages
+        run: build/build-packages.sh deb "${{ steps.version.outputs.version }}"
+
+      - name: Build .rpm packages
+        run: build/build-packages.sh rpm "${{ steps.version.outputs.version }}"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: z-push-packages-${{ steps.version.outputs.version }}
+          path: build/out/*
+          if-no-files-found: error
+
+  test-deb:
+    name: Install test (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "debian:trixie"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          name: z-push-packages-${{ needs.build.outputs.version }}
+          path: pkgs
+
+      - name: Install
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            ./pkgs/z-push-common_*.deb ./pkgs/z-push-backend-imap_*.deb \
+            ./pkgs/z-push-autodiscover_*.deb ./pkgs/z-push-ipc-sharedmemory_*.deb \
+            ./pkgs/z-push-state-sql_*.deb
+
+      - name: Check
+        run: |
+          test "$(cat /usr/share/z-push/version)" = "${{ needs.build.outputs.version }}"
+          test "$(stat -c %U /var/lib/z-push)" = "www-data"
+          sed -i 's#define(.BACKEND_PROVIDER., .*#define("BACKEND_PROVIDER", "BackendIMAP");#' /etc/z-push/z-push.conf.php
+          z-push-admin -a list
+
+  test-rpm:
+    name: Install test (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:43", "rockylinux/rockylinux:10"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          name: z-push-packages-${{ needs.build.outputs.version }}
+          path: pkgs
+
+      - name: Install
+        run: |
+          dnf -y install \
+            ./pkgs/z-push-common-*.rpm ./pkgs/z-push-backend-imap-*.rpm \
+            ./pkgs/z-push-autodiscover-*.rpm ./pkgs/z-push-ipc-sharedmemory-*.rpm \
+            ./pkgs/z-push-state-sql-*.rpm
+
+      - name: Check
+        run: |
+          test "$(cat /usr/share/z-push/version)" = "${{ needs.build.outputs.version }}"
+          test "$(stat -c %G /var/lib/z-push)" = "z-push"
+          sed -i 's#define(.BACKEND_PROVIDER., .*#define("BACKEND_PROVIDER", "BackendIMAP");#' /etc/z-push/z-push.conf.php
+          php /usr/share/z-push/z-push-admin.php -a list
+
+  publish:
+    name: Attach to release
+    needs: [build, test-deb, test-rpm]
+    if: github.event_name == 'release' || inputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          name: z-push-packages-${{ needs.build.outputs.version }}
+          path: pkgs
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          cd pkgs
+          sha256sum *.deb *.rpm > SHA256SUMS
+          gh release upload "$TAG" *.deb *.rpm SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
