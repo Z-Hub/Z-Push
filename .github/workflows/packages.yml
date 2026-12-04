@@ -28,6 +28,20 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
 
+      # A tag from before the packaging was updated has older files in build/:
+      # use the packaging from the commit this workflow runs from.
+      - name: Checkout packaging
+        uses: actions/checkout@v5
+        with:
+          path: pkgtools
+          sparse-checkout: build
+
+      - name: Use current packaging
+        run: |
+          rm -rf build/deb build/rpm build/build-packages.sh
+          cp -a pkgtools/build/deb pkgtools/build/rpm pkgtools/build/build-packages.sh build/
+          rm -rf pkgtools
+
       - name: Version
         id: version
         env:
