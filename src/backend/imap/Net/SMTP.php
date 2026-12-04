@@ -41,6 +41,7 @@
  * Z-Push changes
  *
  * removed PEAR dependency by implementing own raiseError()
+ * added starttls() from Net_SMTP 1.10, used by Mail_smtp for STARTTLS without authentication
  *
  * Reference implementation used:
  * http://download.pear.php.net/package/Net_SMTP-1.6.2.tgz
@@ -617,6 +618,42 @@ class Net_SMTP
         return Net_SMTP::raiseError('No supported authentication methods',
 //                                null, PEAR_ERROR_RETURN);
                                 null, 1);
+    }
+
+    /**
+     * Attempt to start a TLS encrypted connection (STARTTLS).
+     *
+     * Z-Push addition: from Net_SMTP 1.10, using the same TLS code as auth().
+     *
+     * @return mixed true on success, false if TLS isn't available or failed
+     */
+    public function starttls()
+    {
+        /* We can only attempt a TLS connection if we have access to the
+         * OpenSSL extension, are connected to an SMTP server which supports
+         * the STARTTLS extension, and aren't already connected over a secure
+         * (SSL) socket connection. */
+        if (!extension_loaded('openssl') || !isset($this->_esmtp['STARTTLS']) ||
+            strncasecmp($this->host, 'ssl://', 6) === 0) {
+            return false;
+        }
+
+        /* Start the TLS connection attempt. */
+        if (($result = $this->_put('STARTTLS')) === false) {
+            return $result;
+        }
+        if (($result = $this->_parseResponse(220)) === false) {
+            return $result;
+        }
+        if (($result = $this->_socket->enableCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT, $this->_verify_peer, $this->_verify_peer_name, $this->_allow_self_signed)) !== true) {
+            return Net_SMTP::raiseError('STARTTLS failed');
+        }
+
+        /* Send EHLO again to recieve the AUTH string from the
+         * SMTP server. */
+        $this->_negotiate();
+
+        return true;
     }
 
     /**

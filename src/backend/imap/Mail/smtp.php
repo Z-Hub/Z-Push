@@ -51,6 +51,8 @@
  *
  * removed PEAR dependency by implementing own raiseError()
  * verify_peer, verify_peer_name, allow_self_signed
+ * STARTTLS without authentication uses Net_SMTP::starttls() and Mail_smtp::raiseError()
+ * send stops when getSMTPObject() returns an error
  *
  * Reference implementation used:
  * https://github.com/pear/Mail/tree/v2.0.0
@@ -374,7 +376,7 @@ class Mail_smtp extends Mail {
         $result = $this->getSMTPObject();
         // Z-Push change: rasiseError dependancy
         //if (PEAR::isError($result)) {
-        if ($this->_smtp === false) {
+        if ($result === false) {
             return $result;
         }
 
@@ -542,11 +544,15 @@ class Mail_smtp extends Mail {
 
         /* Attempt to establish a TLS encrypted connection. PEAR/Net_SMTP >= 1.10.0 required. */
         if ($this->starttls && !$this->auth) {
-            $starttls = $this->_smtp->starttls();
-            if (PEAR::isError($starttls)) {
-                return PEAR::raiseError($starttls);
-            } elseif ($starttls === false) {
-                return PEAR::raiseError('STARTTLS failed');
+            // Z-Push change: rasiseError dependancy
+            //$starttls = $this->_smtp->starttls();
+            //if (PEAR::isError($starttls)) {
+            //    return PEAR::raiseError($starttls);
+            //} elseif ($starttls === false) {
+            //    return PEAR::raiseError('STARTTLS failed');
+            //}
+            if ($this->_smtp->starttls() !== true) {
+                return Mail_smtp::raiseError('STARTTLS failed', PEAR_MAIL_SMTP_ERROR_CONNECT);
             }
         }
 
