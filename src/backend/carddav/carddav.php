@@ -7,7 +7,7 @@
 * Created   :   16.03.2013
 *
 * Copyright 2013 - 2016 Francisco Miguel Biete
-* Copyright 2024 - 2026Mat Wilson
+* Copyright 2024 - 2026 Mat Wilson
 *
 * This program is free software: you can redistribute it and/or modify
 * it under the terms of the GNU Affero General Public License, version 3,
