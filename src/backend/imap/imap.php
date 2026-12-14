@@ -1840,7 +1840,8 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
 
         $imapid = $this->getImapIdFromFolderId($folderid);
         $uid = $this->getUidFromId($folderid, $id);
-        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_TRASH)) != 0) {
+        if (strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_TRASH)) != 0 &&
+            strcasecmp($imapid, $this->create_name_folder(IMAP_FOLDER_SPAM)) != 0) {
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->DeleteMessage('%s','%s') move message to trash folder", $folderid, $id));
             return $this->MoveMessage($folderid, $id, $this->create_name_folder(IMAP_FOLDER_TRASH), $contentparameters);
         }
