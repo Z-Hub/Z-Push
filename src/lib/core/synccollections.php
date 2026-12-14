@@ -401,7 +401,7 @@ class SyncCollections implements Iterator {
             $globalWindowSize = WINDOW_SIZE_MAX; // 512 by default
         }
 
-        if (defined("SYNC_MAX_ITEMS") && SYNC_MAX_ITEMS < $globalWindowSize) {
+        if (defined("SYNC_MAX_ITEMS") && SYNC_MAX_ITEMS != $globalWindowSize) {
             if (!$this->loggedGlobalWindowSizeOverwrite) {
                 ZLog::Write(LOGLEVEL_DEBUG, sprintf("SyncCollections->GetGlobalWindowSize() overwriting requested global window size of %d by %d forced in configuration.", $globalWindowSize, SYNC_MAX_ITEMS));
                 $this->loggedGlobalWindowSizeOverwrite = true;

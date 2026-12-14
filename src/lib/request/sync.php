@@ -823,8 +823,20 @@ class Sync extends RequestProcessor {
             return true;
         }
 
-        // Loop through requested folders
+        // Loop through requested folders -- prioritize non-email (calendar/contacts/tasks)
+        // so they get exported before mail fills the GlobalWindowSize budget.
+        $emailCollections = [];
+        $nonEmailCollections = [];
         foreach($sc as $folderid => $spa) {
+            $cc = strtolower($spa->GetContentClass());
+            if ($cc === 'email' || strpos($folderid, 'i/') === 0) {
+                $emailCollections[$folderid] = $spa;
+            } else {
+                $nonEmailCollections[$folderid] = $spa;
+            }
+        }
+        $orderedCollections = $nonEmailCollections + $emailCollections;
+        foreach($orderedCollections as $folderid => $spa) {
             // get actiondata
             $actiondata = $sc->GetParameter($spa, "actiondata");
 
