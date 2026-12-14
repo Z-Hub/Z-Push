@@ -942,6 +942,29 @@ class LoopDetection extends InterProcessData {
     }
 
     /**
+     * Clears loop detection data for a single folder.
+     *
+     * @param string    $folderid       folder id to clear
+     *
+     * @return boolean
+     * @access public
+     */
+    public function ClearFolderData($folderid) {
+        $this->initializeParams();
+        $ok = false;
+        if ($this->blockMutex()) {
+            $loopdata = ($this->hasData()) ? $this->getData() : array();
+            if (isset($loopdata[self::$devid][self::$user][$folderid])) {
+                unset($loopdata[self::$devid][self::$user][$folderid]);
+                $ok = $this->setData($loopdata);
+                ZLog::Write(LOGLEVEL_INFO, sprintf("LoopDetection->ClearFolderData(): cleared loop data for folder '%s'", $folderid));
+            }
+            $this->releaseMutex();
+        }
+        return $ok;
+    }
+
+    /**
      * Clears loop detection data
      *
      * @param string    $user           (opt) user which data should be removed - user can not be specified without
