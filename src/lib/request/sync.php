@@ -154,6 +154,9 @@ class Sync extends RequestProcessor {
                                 ZLog::Write(LOGLEVEL_DEBUG, "HandleSync(): Synckey does not match latest saved for this folder or there is a move state, removing folderstat to force Exporter setup");
                                 $spa->DelFolderStat();
                             }
+                            if ($spa->HasNewSyncKey() && $synckey === $spa->GetSyncKey()) {
+                                ZLog::Write(LOGLEVEL_WARN, sprintf("HandleSync(): synckey replay detected for folder '%s' - client re-sent key '%s' instead of confirming '%s'. Client likely rejected previous response.", $folderid, $synckey, $spa->GetNewSyncKey()));
+                            }
                             $spa->SetSyncKey($synckey);
                         }
                     }
