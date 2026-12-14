@@ -203,8 +203,13 @@ function parse_meeting_calendar($part, &$output, $is_sent_folder) {
     }
 
     if ($method === false) {
-        ZLog::Write(LOGLEVEL_WARN, sprintf("BackendIMAP->parse_meeting_calendar() - No method header, please report it to the developers"));
-        $output->messageclass = "IPM.Appointment";
+        ZLog::Write(LOGLEVEL_WARN, sprintf("BackendIMAP->parse_meeting_calendar() - No method header, treating as regular email with calendar attachment"));
+        $output->messageclass = "IPM.Note";
+        $output->meetingrequest = null;
+        if ($connected) {
+            $caldav->Logoff();
+        }
+        return;
     }
     else {
         switch ($method) {
