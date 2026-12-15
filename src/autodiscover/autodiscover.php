@@ -383,6 +383,11 @@ class ZPushAutodiscover {
         else {
             define('LOGBACKEND_CLASS', LOGBACKEND);
         }
+
+        // Check DAV SSL Verify option
+        if (!defined('DAV_SSL_VERIFY')) {
+            define('DAV_SSL_VERIFY', DAV_SSL_VERIFY_AUTO);
+        }        
     }
 }
 
