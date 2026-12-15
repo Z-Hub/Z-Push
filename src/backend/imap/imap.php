@@ -247,7 +247,10 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         $Mail_RFC822 = new Mail_RFC822();
 
         $this->setFromHeaderValue($message->headers);
-        $fromaddr = $this->parseAddr($Mail_RFC822->parseAddressList($message->headers["from"]));
+        // don't validate atoms, From header might be UTF-8 not ASCII (same as To/Cc/Bcc below)
+        $fromParsed = $Mail_RFC822->parseAddressList($message->headers["from"], null, null, false, null);
+        $message->headers["from"] = Utils::CheckAndFixEncodingInHeadersOfSentMail($fromParsed);
+        $fromaddr = $this->parseAddr($fromParsed);
 
         $toaddr = "";
         if (isset($message->headers["to"])) {
@@ -3209,7 +3212,10 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         $Mail_RFC822 = new Mail_RFC822();
 
         $this->setFromHeaderValue($message->headers);
-        $fromaddr = $this->parseAddr($Mail_RFC822->parseAddressList($message->headers["from"]));
+        // don't validate atoms, From header might be UTF-8 not ASCII (same as To/Cc/Bcc below)
+        $fromParsed = $Mail_RFC822->parseAddressList($message->headers["from"], null, null, false, null);
+        $message->headers["from"] = Utils::CheckAndFixEncodingInHeadersOfSentMail($fromParsed);
+        $fromaddr = $this->parseAddr($fromParsed);
 
         $toaddr = "";
         if (isset($message->headers["to"])) {
