@@ -5,6 +5,9 @@ are welcome.
 
 Please submit all Pull Requests and issues through the Github repo https://github.com/Z-Hub/Z-Push
 
+PRs will only be accepted if they follow the template at 
+https://github.com/Z-Hub/Z-Push/blob/develop/.github/PULL_REQUEST_TEMPLATE.md 
+
 
 ## GNU Affero General Public License, version 3
 
