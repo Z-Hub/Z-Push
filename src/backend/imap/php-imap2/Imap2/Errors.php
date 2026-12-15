@@ -79,11 +79,15 @@ class Errors
 			 . ' in ' . $backtrace[$depth]['file'] . ' on line ' . $backtrace[$depth]['line'];
 		}
 
+	/**
+	 * Like ext-imap: returns false when there are no errors, and clears both the error list and the last error
+	 */
 	public static function errors() : array | false
 		{
-		$return = self::$errors;
+		$return = self::$errors ?: false;
 
 		self::$errors = false;
+		self::$lastError = false;
 
 		return $return;
 		}
