@@ -56,7 +56,10 @@ class RangeSearchProvider {
         $rows = ['searchtotal' => $this->total];
         if ($this->includeRange) $rows['range'] = $this->range;
         for ($i = 0; $i < $this->returned; $i++) {
-            $rows[] = ['class' => 'Email', 'longid' => 'synthetic:' . $i, 'serverid' => (string) $i];
+            $rows[] = [
+                'class' => 'Email', 'longid' => 'synthetic:' . $i,
+                'folderid' => $parameters->GetFindFolderId(), 'serverid' => (string) $i,
+            ];
         }
         return $rows;
     }
