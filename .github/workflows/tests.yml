@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Regression tests on latest PHP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: latest
+          coverage: none
+        env:
+          update: true
+
+      - name: Run regression tests
+        run: |
+          status=0
+          for test in tests/*.php; do
+            echo "::group::$test"
+            php "$test" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
