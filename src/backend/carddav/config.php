@@ -36,6 +36,12 @@ define('CARDDAV_SERVER', 'localhost');
 // Server port
 define('CARDDAV_PORT', '443');
 
+// Optional CardDAV login username. This does not change paths or folder names.
+// %u is the username passed to the backend (default), %l is its local part,
+// and %d is the separate login domain, empty if none was supplied.
+// For example, use '%l@example.com' when the device sends only a username.
+//define('CARDDAV_USERNAME', '%u');
+
 // Server path to the addressbook, or the principal with the addressbooks
 //  If your user has more than 1 addressbook point it to the principal.
 //  Example: user test@domain.com will have 2 addressbooks
