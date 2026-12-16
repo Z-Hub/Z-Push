@@ -276,6 +276,11 @@
     // Number of seconds before retry, to disable set to: false
     define('RETRY_AFTER_DELAY', 300);
 
+    // Seconds the export loop waits before retrying a message that transiently
+    // failed to read; skipped for this pass if the retry fails as well (picked
+    // up again on the next sync). Set to 0 to retry immediately.
+    define('EXPORT_RETRY_BACKOFF', 3);
+
 /**********************************************************************************
  *  Backend settings
  */

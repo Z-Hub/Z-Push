@@ -157,8 +157,33 @@ class ExportChangesDiff extends DiffState implements IExportChanges{
                         // calls, we have a chance that the message has changed between both
                         // calls. This may cause our algorithm to 'double see' changes.
 
-                        $stat = $this->backend->StatMessage($this->folderid, $change["id"]);
-                        $message = $this->backend->GetMessage($this->folderid, $change["id"], $this->contentparameters);
+                        try {
+                            $stat = $this->backend->StatMessage($this->folderid, $change["id"]);
+                            $message = $this->backend->GetMessage($this->folderid, $change["id"], $this->contentparameters);
+                        }
+                        catch (StatusException $e) {
+                            // transient fetch failure: the step below only advances when no
+                            // exception propagates, so retry once after a configurable backoff
+                            // (EXPORT_RETRY_BACKOFF, default 3s), then skip for this pass
+                            if ($e->getCode() != SYNC_ITEMOPERATIONSSTATUS_INVALIDATT) {
+                                throw $e;
+                            }
+                            $backoff = defined('EXPORT_RETRY_BACKOFF') ? max(0, (int) EXPORT_RETRY_BACKOFF) : 3;
+                            ZLog::Write(LOGLEVEL_WARN, sprintf("ExportChangesDiff->Synchronize(): transient error reading message '%s' from folder '%s' (code: %d, %s), retrying once after %ds backoff", $change["id"], $this->folderid, $e->getCode(), $e->getMessage(), $backoff));
+                            sleep($backoff);
+                            try {
+                                $stat = $this->backend->StatMessage($this->folderid, $change["id"]);
+                                $message = $this->backend->GetMessage($this->folderid, $change["id"], $this->contentparameters);
+                            }
+                            catch (StatusException $e2) {
+                                if ($e2->getCode() != SYNC_ITEMOPERATIONSSTATUS_INVALIDATT) {
+                                    throw $e2;
+                                }
+                                ZLog::Write(LOGLEVEL_WARN, sprintf("ExportChangesDiff->Synchronize(): message '%s' from folder '%s' still not readable after retry (code: %d, %s), skipping it for this pass", $change["id"], $this->folderid, $e2->getCode(), $e2->getMessage()));
+                                $stat = false;
+                                $message = false;
+                            }
+                        }
 
                         // copy the flag to the message
                         if($message)
