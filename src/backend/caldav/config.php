@@ -38,6 +38,12 @@ define('CALDAV_SERVER', 'caldavserver.domain.com');
 // Server port
 define('CALDAV_PORT', '443');
 
+// Optional CalDAV login username. This does not change CALDAV_PATH.
+// %u is the username passed to the backend (default), %l is its local part,
+// and %d is the separate login domain, empty if none was supplied.
+// For example, use '%l@example.com' when the device sends only a username.
+//define('CALDAV_USERNAME', '%u');
+
 // Base URL to principals calendar collection: use '%l' for local part or '%u' for full username
 define('CALDAV_PATH', '/caldav.php/%u/');
 

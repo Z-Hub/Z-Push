@@ -89,7 +89,8 @@ class BackendCardDAV extends BackendDiff implements ISearchProvider {
             $this->gal_url = false;
         }
         $this->server = new carddav_backend($this->url, CARDDAV_URL_VCARD_EXTENSION);
-        $this->server->set_auth($username, $password);
+        $authUsername = Utils::FormatUsername(defined('CARDDAV_USERNAME') ? CARDDAV_USERNAME : '%u', $username, $domain);
+        $this->server->set_auth($authUsername, $password);
 
         if (($connected = $this->server->check_connection())) {
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCardDAV->Logon(): User '%s' is authenticated on '%s'", $username, $this->url));

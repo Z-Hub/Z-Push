@@ -63,7 +63,8 @@ class BackendCalDAV extends BackendDiff {
         $encodedlocalpartfromemail = Utils::urlEncodePathSegment(Utils::GetLocalPartFromEmail($username));
         $this->_caldav_path = str_replace('%u', $encodedusername, str_replace('%l', $encodedlocalpartfromemail, CALDAV_PATH));
         $url = sprintf("%s://%s:%d%s", CALDAV_PROTOCOL, CALDAV_SERVER, CALDAV_PORT, $this->_caldav_path);
-        $this->_caldav = new CalDAVClient($url, $username, $password);
+        $authUsername = Utils::FormatUsername(defined('CALDAV_USERNAME') ? CALDAV_USERNAME : '%u', $username, $domain);
+        $this->_caldav = new CalDAVClient($url, $authUsername, $password);
         if ($connected = $this->_caldav->CheckConnection()) {
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->Logon(): User '%s' is authenticated on CalDAV '%s'", $username, $url));
         }

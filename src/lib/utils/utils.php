@@ -950,6 +950,17 @@ class Utils {
     }
 
     /**
+     * Expand login placeholders once, without URL-encoding the credentials.
+     */
+    public static function FormatUsername($template, $username, $domain) {
+        return strtr($template, [
+            '%u' => $username,
+            '%l' => self::GetLocalPartFromEmail($username),
+            '%d' => $domain,
+        ]);
+    }
+
+    /**
      * Safely write data to disk, using an unique tmp file (concurrent write),
      * and using rename for atomicity. It also calls FixFileOwner to prevent
      * ownership/rights problems when running as root
