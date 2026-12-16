@@ -1067,6 +1067,8 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
      *
      * @access public
      * @return array/false  array with messages or false if folder is not available
+     * @throws StatusException  if the message list cannot be retrieved reliably;
+     *                          never for a genuinely empty folder
      */
     public function GetMessageList($folderid, $cutoffdate) {
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessageList('%s','%s')", $folderid, $cutoffdate));
@@ -1077,16 +1079,33 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             throw new StatusException("Folderid not found in cache", SYNC_STATUS_FOLDERHIERARCHYCHANGED);
 
         $messages = array();
+        $search = array();
         $this->imap_reopen_folder($imapid, true);
 
         if ($cutoffdate > 0) {
             // IMAP SINCE search criteria
             $searchCriteria = "SINCE ". date("d-M-Y", (int) $cutoffdate);
 
-            // search messages in time range
+            // search messages in time range; imap_search() returns false both on
+            // error and on a genuine zero-hit (ext-imap and the bundled php-imap2),
+            // so discriminate with the error buffer / connection liveness
+            @imap_errors();
             $search = @imap_search($this->mbox, $searchCriteria);
+            if ($search === false && (strlen((string) imap_last_error()) > 0 || @imap_ping($this->mbox) === false)) {
+                ZLog::Write(LOGLEVEL_WARN, sprintf("BackendIMAP->GetMessageList('%s','%s'): search failed (%s), re-opening folder and retrying once", $folderid, $cutoffdate, imap_last_error()));
+                $this->imap_reopen_folder($imapid, true);
+                @imap_errors();
+                $search = @imap_search($this->mbox, $searchCriteria);
+                if ($search === false && (strlen((string) imap_last_error()) > 0 || @imap_ping($this->mbox) === false)) {
+                    // still failing after one recovery: abort the sync cleanly,
+                    // no sync state written and no deletions generated
+                    ZLog::Write(LOGLEVEL_ERROR, sprintf("BackendIMAP->GetMessageList('%s','%s'): search still failing after recovery (%s), failing closed", $folderid, $cutoffdate, imap_last_error()));
+                    throw new StatusException(sprintf("BackendIMAP->GetMessageList(): IMAP search failed on folder '%s': %s", $folderid, imap_last_error()), SYNC_ITEMOPERATIONSSTATUS_SERVERERROR, null, LOGLEVEL_ERROR);
+                }
+            }
             if ($search === false) {
-                ZLog::Write(LOGLEVEL_INFO, sprintf("BackendIMAP->GetMessageList('%s','%s'): 0 result for the search or error: %s", $folderid, $cutoffdate, imap_last_error()));
+                // clean false on a live connection: genuine zero-hit, empty list as upstream
+                ZLog::Write(LOGLEVEL_INFO, sprintf("BackendIMAP->GetMessageList('%s','%s'): 0 result for the search", $folderid, $cutoffdate));
                 return $messages;
             }
 
@@ -1110,7 +1129,22 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
             if (strlen($error) > 0 && imap_num_msg($this->mbox) > 0) {
                 ZLog::Write(LOGLEVEL_WARN, sprintf("BackendIMAP->GetMessageList('%s','%s'): Failed to retrieve overview: %s", $folderid, $cutoffdate, imap_last_error()));
             }
-            return $messages;
+            // a failed overview is not evidence of an empty folder when the search
+            // positively matched or the connection is dead: recover once and fail
+            // closed if the retry also fails; otherwise keep returning empty
+            if ((is_array($search) && count($search) > 0) || !$this->mbox || @imap_ping($this->mbox) === false) {
+                ZLog::Write(LOGLEVEL_WARN, sprintf("BackendIMAP->GetMessageList('%s','%s'): overview failed (%s), re-opening folder and retrying once", $folderid, $cutoffdate, imap_last_error()));
+                $this->imap_reopen_folder($imapid, true);
+                $overviews = @imap_fetch_overview($this->mbox, $sequence);
+                if (!is_array($overviews) || count($overviews) == 0) {
+                    ZLog::Write(LOGLEVEL_ERROR, sprintf("BackendIMAP->GetMessageList('%s','%s'): overview still failing after recovery (%s), failing closed", $folderid, $cutoffdate, imap_last_error()));
+                    throw new StatusException(sprintf("BackendIMAP->GetMessageList(): IMAP fetch failed on folder '%s': %s", $folderid, imap_last_error()), SYNC_ITEMOPERATIONSSTATUS_SERVERERROR, null, LOGLEVEL_ERROR);
+                }
+                // retry succeeded: fall through to the build loop below
+            }
+            else {
+                return $messages;
+            }
         }
 
         foreach ($overviews as $overview) {
