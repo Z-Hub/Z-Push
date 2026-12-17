@@ -207,6 +207,13 @@
     // max: 512 - value used if mobile does not limit amount of items
     define('SYNC_MAX_ITEMS', 512);
 
+    // Maximum MIME body size (bytes) per message in Sync responses.
+    // Bodies exceeding this limit are truncated, or omitted if the client
+    // set AllOrNone=1 (the client can then fetch individually via ItemOperations).
+    // This prevents oversized Sync responses that clients silently reject.
+    // 0 = no limit (original behavior). Default: 0 (disabled).
+    define('SYNC_MIME_BODY_SIZE_LIMIT', 0);
+
     // The devices usually send a list of supported properties for calendar and contact
     // items. If a device does not includes such a supported property in Sync request,
     // it means the property's value will be deleted on the server.

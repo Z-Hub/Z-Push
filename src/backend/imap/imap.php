@@ -1369,13 +1369,29 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
                 }
 
                 // truncate body, if requested.
-                // MIME should not be truncated, but encrypted messages sent with their headers only are
+                // Encrypted MIME is always truncated to headers. Non-encrypted MIME
+                // is subject to SYNC_MIME_BODY_SIZE_LIMIT to prevent oversized responses.
                 if ($bpReturnType == SYNC_BODYPREFERENCE_MIME) {
                     if ($encrypted_headers_only) {
                         $output->asbody->truncated = 1;
                     }
                     else {
-                        $output->asbody->truncated = 0;
+                        $mimeLimit = defined('SYNC_MIME_BODY_SIZE_LIMIT') ? SYNC_MIME_BODY_SIZE_LIMIT : 0;
+                        if ($mimeLimit > 0 && strlen($data) > $mimeLimit) {
+                            $bpo = $contentparameters->BodyPreference($bpReturnType);
+                            if ($bpo && $bpo->GetAllOrNone()) {
+                                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage(): MIME body %d bytes exceeds limit %d, AllOrNone=1 so omitting body for individual fetch", strlen($data), $mimeLimit));
+                                $data = "";
+                            }
+                            else {
+                                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->GetMessage(): MIME body %d bytes exceeds limit %d, truncating", strlen($data), $mimeLimit));
+                                $data = Utils::Utf8_truncate($data, $mimeLimit);
+                            }
+                            $output->asbody->truncated = 1;
+                        }
+                        else {
+                            $output->asbody->truncated = 0;
+                        }
                     }
                 }
                 else {
