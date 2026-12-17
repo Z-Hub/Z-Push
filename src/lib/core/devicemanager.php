@@ -649,7 +649,13 @@ class DeviceManager {
         $loop = $this->loopdetection->Detect($folderid, $uuid, $statecounter, $items, $queuedmessages);
         if ($loop !== false) {
             if ($loop === true) {
-                $items = ($items == 0) ? 0: 1+($this->loopdetection->IgnoreNextMessage(false)?1:0) ;
+                if ($this->device->HasIgnoredMessage($folderid, false)) {
+                    ZLog::Write(LOGLEVEL_INFO, sprintf("DeviceManager::GetWindowSize(): folder '%s' in loop mode but has ignored messages - clearing loop state to restore sync speed", $folderid));
+                    $this->loopdetection->ClearFolderData($folderid);
+                }
+                else {
+                    $items = ($items == 0) ? 0: 1+($this->loopdetection->IgnoreNextMessage(false)?1:0) ;
+                }
             }
             else {
                 // we got a new suggested window size
