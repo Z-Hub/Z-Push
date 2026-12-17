@@ -1,7 +1,9 @@
 Z-Push AutoDiscover manual
 --------------------------
 This manual gives an introduction to the Z-Push AutoDiscover service, discusses 
-technical details and explains the installation.
+technical details and explains the installation. It also describes the 
+autoconfiguration as used by Thunderbird and other mail clients, both desktop and 
+mobile.
 
 Introduction
 ------------
@@ -11,6 +13,14 @@ While in the past the user was required to enter the server name, user name and
 password manually into his mobile phone in order to connect, with AutoDiscover 
 the user is only required to fill in his email address and the password. 
 AutoDiscover will try several methods to reach the correct server automatically.
+Whereas Z-Push follows the Microsoft approach to provide a single access point for
+the various e-mail servers and servers for contacts and calendars, Thunderbird 
+and other e-mail clients need to configure each server separately. To relieve the
+user of collecting all these technical details, Thunderbird can also follow 
+procedures to autoconfigure all services. Because of the distributed nature of
+the services, this is also reflected in the autoconfiguration procedure. The user
+experiences the same simple approach, but the server provider has to configure
+its services at different places.
 
 
 How does it work?
@@ -18,10 +28,10 @@ How does it work?
 When speaking about AutoDiscover, this includes two distinct realms:
 - AutoDiscover is a specification which defines the steps a client should take 
   in order to contact a service to request additional data.
-- The AutoDiscover service is piece of software which accepts requests from the 
+- The AutoDiscover service is a piece of software which accepts requests from the 
   clients, authenticates them, requests some additional data from the 
   collaboration server and sends this data back to the client.
-The specification suggests several ways for client to contact the responsible 
+The specification suggests several ways for clients to contact the responsible 
 server to receive additional information. Tests have shown, that basically all 
 mobile phones tested support only the most basic ways. These are sufficient for 
 almost all types of scenarios and are the ones implemented by Z-Push AutoDiscover. 
@@ -58,6 +68,27 @@ login name (see "Configuration" section below for details).
                     |    Platform   |
                     -----------------
 
+Autoconfiguration also asks the user for the e-mail address and the password. From
+the e-mail address the URL of the server is derived. This URL is derived to look for 
+a number of pre-defined URL's for data. For e-mail configuration an XML file loaded,
+which contains all necesseray information for the SMTP, IMAP and POP3 servers. With 
+these information the e-mail service is configured.
+For the configuration of the CardDAV and CalDAV servers Thunderbird follows the
+procedure as outlined in RFC6764. According to RFC6764 all necessary information to
+configure the CardDAV and CalDAV servers are contained in the DNS. The URL's are 
+retrieved by calling SRV RR, and the local path is stored in accompanying TXT RR.
+Alternatively, if the TXT RR do not exist, the RFC6764 also defines two well-known
+URL's, which the client can use. However, this is outside the scope of Z-Push and
+has to be handled by the respective CardDAV/CalDAV servers. Once the CardDAV/CalDAV
+servers are successfully contacted, the DAV protocol provides features to detect the
+available addressbooks and calendars for the user. Again, this has to be handled by
+the CardDAV/CalDAV servers.
+The definition of the XML file for the e-mail configuration also includes fields, 
+which are suitable to configure the CardDAV/CalDAV servers. Although Z-Push is able
+to generate these fields, they are not used by Thunderbird. Maybe other clients make
+use of these information.
+
+
 Requirements
 ------------
 As described in the previous chapter, the local part of the email address or 
@@ -82,9 +113,20 @@ If AutoDiscover fails, the user is generally redirected to the
 "manual configuration" of the client.
 
 If you do not plan to acquire an official certificate, you will probably not be 
-able to use the AutoDiscover service.
+able to use the AutoDiscover service. However, certificates from Let's Encrypt
+can be used.
+
+According to the Microsoft specifications the encryption must support RSA (which 
+Microsoft calls modern encryption). You probably want to stick with elliptic curve
+encryption, which is nowadays the standard. If you use certificates from e.g. Let's Encrypt
+it is possible to obtain certificates, which support both. That said, probably most 
+modern clients would not fail, if RSA is not supported, but the official Microsoft 
+test does.
 Depending on your setup, it could be necessary to add new DNS entries for your 
 mail domain.
+
+The RFC6764 also defines URL's for CardDAV/CalDAV services over plain HTTP. Since this
+is discouraged, here only the encrypted services are explained.
 
 
 Domain setup
@@ -99,8 +141,23 @@ reconfigured to allow AutoDiscover requests as well. In the case that you do
 not have direct access to this type of configuration (e.g. hosting provider), 
 it's recommended to acquire a dedicated certificate for 
 "autodiscover.yourdomain.com". Please note, that this sub-domain can NOT be 
-renamed. In general, "wildcard" certificates can be used, as long they are 
+renamed. In general, "wildcard" certificates can be used, as long as they are 
 valid for the required domain.
+For autoconfiguration the mail client contacts the domain "autoconfig.yourdomain.com".
+Hence, this domain must exist and be covered by the certificate.
+The configuration of the CardDAV/CalDAV servers requires two SRV RR in your DNS server:
+
+    _carddavs._tcp.yourdomain.com SRV 0 10 443 ical.yourdomain.com
+    _caldavs._tcp.yourdomain.com SRV 0 10 443 ical.yourdomain.com
+
+This assumes, your CardDAV/CalDAV servers are reachable under the URL ical.yourdomain.com:443.
+Furthermore, you have to configure two TX RR
+
+    _carddavs._tcp.yourdomain.com TXT path=/carddav
+    _caldavs._tcp.yourdomain.com TXT path=/caldav
+
+assuming your addressbooks and calendars are found under the local paths "/carddav" 
+and "/caldav", respectively.
 
 
 Software requirements
@@ -119,8 +176,8 @@ These packages vary in names between the distributions.
 
 Installation
 ------------
-AutoDiscover is part of the Z-Push package and uses some of the functionality 
-available in Z-Push. 
+AutoDiscover and autoconfiguration are part of the Z-Push package and use some of 
+the functionality available in Z-Push. 
 It is possible to install AutoDiscover on the same host as Z-Push, or to 
 install them on different hosts.
 
@@ -135,19 +192,23 @@ To setup the SSL certificate, please refer to one of the many setup guides
 available on the internet, like that one:
 http://www.apache.com/resources/how-to-setup-an-ssl-certificate-on-apache/
 
-The mobiles requests these URLs (where "yourdomain.com" corresponds to the 
+The mobile requests these URLs (where "yourdomain.com" corresponds to the 
 domain part of the email used in the client):
     https://yourdomain.com/Autodiscover/Autodiscover.xml                and/or
     https://autodiscover.yourdomain.com/Autodiscover/Autodiscover.xml
+or for autoconfiguration
+    https://autconfig.yourdomain.com/mail/config-v1.1.xml
 
-Add the following line to the apache site configuration file.
+Add the following lines to the apache site configuration file.
     AliasMatch (?i)/Autodiscover/Autodiscover.xml "/usr/share/z-push/autodiscover/autodiscover.php"
+    AliasMatch (?i)/mail/config-v1.1.xml "/usr/share/z-push/autodiscover/autodiscover.php"
 
-This line assumes that Z-Push is installed in /usr/share/z-push. If the path 
-is different, please adjust it accordingly.
+These lines assume that Z-Push is installed in /usr/share/z-push. If the path 
+is different, please adjust it accordingly. They ensure that if a client requests the corresponding
+XML files with the configuration data, the request is handled by autodiscover.php.
     
 Note: some mobiles use different casings, like "AutoDiscover" in the URL. The 
-above statement is valid for these as well.
+above statements are valid for these as well.
 
 Please restart Apache afterwards.
 
@@ -202,6 +263,47 @@ BACKEND_PROVIDER        The backend to be used. If empty (default) the code
 Please note: the desired backend also needs to be configured, in the 
 "backends/<backend>/config.php" file.
 
+As autoconfiguration simply provides the necessary technical data of the SMTP, IMAP and POP3
+servers, there are additional configurations necessary to provide these data. The following 
+configurations are the same for SMTP, IMAP and POP3 servers. In the names of the configuration 
+items replace "XXXX" by the respective server type (all capital letters).
+
+AUTO_XXXX_HOST          The URL to the server
+
+AUTO_XXXX_PORT          The port, the server uses
+
+AUTO_XXXX_SPA           Defines, whether the server uses sercure password authentication
+                        Possible values are "true" or "false"
+
+AUTO_XXXX_SSL           Defines whether the server uses TLS/SSL
+                        Possible values are "true" or "false"
+
+AUTO_IMAP_PREFERENCE    Defines the precedence of IMAP and POP3. If set to "true", IMAP is
+                        preferred over POP3. If set to "false", POP3 is preferred.
+                        This configuration directive exists only once for IMAP.
+
+If you want to configure the settings for the CardDAV and CalDAV servers, you can do so in the
+follwing sections. These are very similar for both types of servers. 
+In the names of the following configuration items replace "YYYYYY" with either CARDDAV or CALDAV
+for the respective server type.
+
+AUTO_YYYYYY_URL               The URL to the server
+
+AUTO_YYYYYY_AUTHENTICATION    The type of authentication. Possible values are
+                                 "basic" for HTTP basic authentication
+                                 "digest" for HTTP digest authentication
+
+For any server you want to configure you have to uncomment the HOST configuration item. By leaving
+this configuration item commented, the configuration of this server type will be skipped. Note, that
+Thunderbird does not seem to make use of these information.
+
+In all configurations for autconfig, which are strings, placeholders may be used. The following 
+placeholders are available:
+
+%EMAILADDRESS%          Full email address
+%EMAILLOCALPART%        Local part of email address, i.e. the part before the '@'
+%EMAILDOMAIN%           Domain part of email address, i.e. the part after the '@'
+
 
 Test installation
 -----------------
@@ -220,3 +322,11 @@ If the authentication fails, please check the configuration options of AutoDisco
 Also check the logfiles for possible failures.
 
 If the manual method works, try setting up your mobile phone! :)
+
+Microsoft offers an official website to test remote connections under
+            https://testconnectivity.microsoft.com/tests/exchange
+From the menu on the left side you can choose "Exchange Server", and then the tile
+"Exchange ActiveSync". By including all necessary data in the form you can test your
+ActiveSync server.
+Note: you have to provide a real email address with an accompanying password. So it may be
+best to use a test account for the tests.

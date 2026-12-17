@@ -128,6 +128,21 @@ directory. This can be done by adding the line:
 to your httpd.conf file. Make sure that you are adding the line to the
 correct part of your Apache configuration, taking care of virtual hosts and
 other Apache configurations.
+
+You have to ensure the webserver can access the Z-Push directory. This can be done by
+
+    <Directory /usr/share/z-push>
+        Options -Indexes
+        Require all granted
+    </Directory>
+
+The Require directive allows access to the Z-Push directory. If you want to prevent, that anybody
+can list the contents of the Z-Push directory, you can use the Options directive.
+
+If you configure Z-Push within a virtual host, it may be a good idea to make this virtual host
+the default host of the webserver. Then it is always called, even if the client does not send
+the URL in its HTTP header.
+
 Another possibility is to add this line to z-push.conf file inside the directory
 which contents are automatically processed during the webserver start (by
 default it is conf.d inside the /etc/apache2 or /etc/httpd depending on your
