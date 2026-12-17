@@ -62,10 +62,19 @@ include_once(ZPUSH_CONFIG);
         // Process request headers and look for AS headers
         Request::ProcessHeaders();
 
-        // Stop here if this is an OPTIONS request
+        // If request is an Options command, return the supportted versions and commands
         if (Request::IsMethodOPTIONS()) {
-            RequestProcessor::Authenticate();
-            throw new NoPostRequestException("Options request", NoPostRequestException::OPTIONS_REQUEST);
+            ZLog::Write(LOGLEVEL_INFO,"Received HTTP Options command");
+            $serverHeader = ZPush::GetServerHeader();
+            ZLog::Write(LOGLEVEL_INFO, $serverHeader);
+            $versions = ZPush::GetSupportedProtocolVersions(false);
+            ZLog::Write(LOGLEVEL_INFO, $versions);
+            $commands = ZPush::GetSupportedCommands();
+            ZLog::Write(LOGLEVEL_INFO, $commands);
+            header($serverHeader);
+            header($commands);
+            header($versions);
+            exit(0);
         }
 
         // Check required GET parameters
