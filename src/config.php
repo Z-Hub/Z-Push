@@ -87,6 +87,13 @@
  */
     define('IPC_PROVIDER', '');
 
+    // When multiple servers share an IPC provider, give each server a unique ID.
+    // Set true to use the hostname, or false to keep PID-only keys.
+    // Keep false during upgrades. Enable it only once all servers sharing IPC
+    // support server IDs and all workers running the old code have stopped.
+    // Older workers cannot compare server-qualified keys when Pings start together.
+    define('IPC_SERVER_ID', false);
+
 /**********************************************************************************
  *  Logging settings
  *

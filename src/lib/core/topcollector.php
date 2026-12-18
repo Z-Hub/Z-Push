@@ -64,6 +64,8 @@ class TopCollector extends InterProcessData {
                                 "ended"     => 0,
                                 "push"      => false,
                         );
+        if (self::$ipcServerId !== false)
+            $this->latest["server"] = self::$ipcServerId;
         $this->disabled = !!(defined('TOPCOLLECTOR_DISABLED') && constant('TOPCOLLECTOR_DISABLED') === true);
         $this->checkEnabledTime = time() - self::ENABLED_CACHETIME - 1;
         $this->AnnounceInformation("initializing");
@@ -144,7 +146,7 @@ class TopCollector extends InterProcessData {
                 $this->checkArrayStructure($topdata);
 
                 // update
-                $topdata[self::$devid][self::$user][self::$pid] = $this->latest;
+                $topdata[self::$devid][self::$user][self::$ipcProcessKey] = $this->latest;
                 $ok = $this->setData($topdata, self::TOPDATA);
                 $this->releaseMutex();
             }
@@ -300,7 +302,7 @@ class TopCollector extends InterProcessData {
         if (!isset($topdata[self::$devid][self::$user]))
             $topdata[self::$devid][self::$user] = array();
 
-        if (!isset($topdata[self::$devid][self::$user][self::$pid]))
-            $topdata[self::$devid][self::$user][self::$pid] = array();
+        if (!isset($topdata[self::$devid][self::$user][self::$ipcProcessKey]))
+            $topdata[self::$devid][self::$user][self::$ipcProcessKey] = array();
     }
 }

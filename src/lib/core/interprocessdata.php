@@ -38,6 +38,8 @@ abstract class InterProcessData {
     );
     static protected $devid;
     static protected $pid;
+    static protected $ipcProcessKey;
+    static protected $ipcServerId;
     static protected $user;
     static protected $start;
     protected $type;
@@ -113,6 +115,11 @@ abstract class InterProcessData {
         if (!isset(self::$devid)) {
             self::$devid = Request::GetDeviceID();
             self::$pid = @getmypid();
+            $server = defined('IPC_SERVER_ID') ? IPC_SERVER_ID : false;
+            self::$ipcServerId = $server === true ? gethostname() : $server;
+            self::$ipcProcessKey = self::$ipcServerId !== false
+                ? self::$pid . ':' . self::$ipcServerId
+                : self::$pid;
             self::$user = Request::GetAuthUserString(); // we want to see everything here
             self::$start = time();
         }

@@ -81,6 +81,8 @@ class ZPushTop {
     const SHOW_UNKNOWN_ONLY = 2;
     const SHOW_TERM_DEFAULT_TIME = 5; // 5 secs
     const SHOW_PID_CHARS = 7; //The PID_MAX_LIMIT can be set to any value up to 2^22 (approximately 4 million)
+    const SHOW_SERVER_CHARS = 16;
+    const WIDE_NONSERVER_CHARS = 133; // Width of the fixed columns other than SERVER.
 
 	// Common ANSI codes:
 	// 0 = Reset.
@@ -145,6 +147,8 @@ class ZPushTop {
     private $pingInterval;
     private $showPush;
     private $showTermSec;
+    private $serverLabels = array();
+    private $maxServerWidth = self::SHOW_SERVER_CHARS;
 
     private $linesActive = array();
     private $linesOpen = array();
@@ -305,22 +309,31 @@ class ZPushTop {
         $this->activeHosts = array();
         $this->activeUsers = array();
         $this->activeDevices = array();
+        $previousServerLabels = $this->serverLabels;
+        $this->serverLabels = array();
+        $this->maxServerWidth = self::SHOW_SERVER_CHARS;
 
         if (!is_array($data))
             return;
 
         foreach ($data as $devid=>$users) {
             foreach ($users as $user=>$pids) {
-                foreach ($pids as $pid=>$line) {
+                foreach ($pids as $processKey=>$line) {
                     if (!is_array($line))
                         continue;
+
+                    if (isset($line['server'])) {
+                        $server = $line['server'];
+                        $this->serverLabels[$server] = $previousServerLabels[$server] ?? null;
+                        $this->maxServerWidth = max($this->maxServerWidth, strlen($server) + 1);
+                    }
 
                     $line['command'] = Utils::GetCommandFromCode($line['command']);
 
                     if ($line["ended"] == 0) {
                         $this->activeDevices[$devid] = 1;
                         $this->activeUsers[$user] = 1;
-                        $this->activeConn[$pid] = 1;
+                        $this->activeConn[$processKey] = 1;
                         $this->activeHosts[$line['ip']] = 1;
 
                         $line["time"] = $this->currenttime - $line['start'];
@@ -339,11 +352,11 @@ class ZPushTop {
 
                         $lastUpdate = $this->currenttime - $line["update"];
                         if ($this->currenttime - $line["update"] < 2)
-                            $this->linesActive[$line["update"].$line["pid"]] = $line;
+                            $this->linesActive[$line["update"].$processKey] = $line;
                         else if (($line['push'] === true  && $lastUpdate > ($this->pingInterval+2)) || ($line['push'] !== true  && $lastUpdate > 4))
-                            $this->linesUnknown[$line["update"].$line["pid"]] = $line;
+                            $this->linesUnknown[$line["update"].$processKey] = $line;
                         else
-                            $this->linesOpen[$line["update"].$line["pid"]] = $line;
+                            $this->linesOpen[$line["update"].$processKey] = $line;
                     }
                     else {
                         // do not show terminated + expired connections
@@ -358,17 +371,36 @@ class ZPushTop {
                         }
 
                         $line['time'] = $line['ended'] - $line['start'];
-                        $this->linesTerm[$line['update'].$line['pid']] = $line;
+                        $this->linesTerm[$line['update'].$processKey] = $line;
                     }
                 }
             }
         }
 
-        // sort by execution time
-        krsort($this->linesActive);
-        krsort($this->linesOpen);
-        krsort($this->linesUnknown);
-        krsort($this->linesTerm);
+        // Keep labels for servers still present and disambiguate newly seen servers.
+        $usedLabels = array_fill_keys(array_filter($this->serverLabels, 'is_string'), true);
+        $nextLabel = 1;
+        ksort($this->serverLabels, SORT_STRING);
+        foreach ($this->serverLabels as $server => $label) {
+            if ($label !== null)
+                continue;
+            $short = $this->ptStr((string) $server, self::SHOW_SERVER_CHARS, true);
+            while (isset($usedLabels[$short])) {
+                $suffix = ' #' . $nextLabel++;
+                $short = substr((string) $server, 0, self::SHOW_SERVER_CHARS - strlen($suffix) - 1) . $suffix;
+                $short = str_pad($short, self::SHOW_SERVER_CHARS);
+            }
+            $this->serverLabels[$server] = $short;
+            $usedLabels[$short] = true;
+        }
+
+        // Mixed numeric and server-qualified keys cannot be sorted by comparing keys.
+        foreach (['linesActive', 'linesOpen', 'linesUnknown', 'linesTerm'] as $bucket) {
+            if ($this->serverLabels)
+                uasort($this->{$bucket}, static fn ($a, $b) => $b['update'] <=> $a['update']);
+            else
+                krsort($this->{$bucket});
+        }
     }
 
     /**
@@ -387,7 +419,7 @@ class ZPushTop {
         $this->scrPrintAt($lc,0, sprintf("                                                Hosts:\t %d\tBackend:  %s", count($this->activeHosts), $this->activeBackend)); $lc++;
         $lc++;
 
-        $this->scrPrintAt($lc,0, $this->colorHeader . $this->getLine(array('pid'=>'PID', 'ip'=>'IP', 'user'=>'USER', 'command'=>'COMMAND', 'time'=>'TIME', 'devagent'=>'AGENT', 'devid'=>'DEVID', 'addinfo'=>'Additional Information')). str_repeat(" ",20) . $this->color); $lc++;
+        $this->scrPrintAt($lc,0, $this->colorHeader . $this->getLine(array('pid'=>'PID', 'server'=>'SERVER', 'ip'=>'IP', 'user'=>'USER', 'command'=>'COMMAND', 'time'=>'TIME', 'devagent'=>'AGENT', 'devid'=>'DEVID', 'addinfo'=>'Additional Information'), true). str_repeat(" ",20) . $this->color); $lc++;
 
         // print help text if requested
         $hl = 0;
@@ -752,15 +784,33 @@ class ZPushTop {
      * Prints one line of precessed data
      *
      * @param array     $l      line information
+     * @param boolean   $header whether the line contains column labels
      *
      * @access private
      * @return string
      */
-    private function getLine($l) {
+    private function getLine($l, $header = false) {
+        $process = $this->ptStr($l['pid'], self::SHOW_PID_CHARS+1);
+        if ($this->serverLabels) {
+            $server = $l['server'] ?? '';
+            $label = $header ? $server : ($this->serverLabels[$server] ?? '');
+            $width = self::SHOW_SERVER_CHARS;
+            if ($this->wide) {
+                $available = $this->scrSize['width'] - self::WIDE_NONSERVER_CHARS;
+                // Use one display scheme for the whole table, so full IDs and labels cannot collide.
+                if ($this->maxServerWidth <= $available) {
+                    $width = $this->maxServerWidth;
+                    $label = $server;
+                }
+                elseif (!$header && $server !== '' && $server !== trim($label))
+                    $l['addinfo'] = '[' . $server . '] ' . $l['addinfo'];
+            }
+            $process .= str_pad($label, $width);
+        }
         if ($this->wide === true)
-            return sprintf("%s%s%s%s%s%s%s%s", $this->ptStr($l['pid'],self::SHOW_PID_CHARS+1), $this->ptStr($l['ip'],16), $this->ptStr($l['user'],24), $this->ptStr($l['command'],16), $this->ptStr($this->sec2min($l['time']),8), $this->ptStr($l['devagent'],28), $this->ptStr($l['devid'],33, true), $l['addinfo']);
+            return sprintf("%s%s%s%s%s%s%s%s", $process, $this->ptStr($l['ip'],16), $this->ptStr($l['user'],24), $this->ptStr($l['command'],16), $this->ptStr($this->sec2min($l['time']),8), $this->ptStr($l['devagent'],28), $this->ptStr($l['devid'],33, true), $l['addinfo']);
         else
-            return sprintf("%s%s%s%s%s%s%s%s", $this->ptStr($l['pid'],self::SHOW_PID_CHARS+1), $this->ptStr($l['ip'],16), $this->ptStr($l['user'],8), $this->ptStr($l['command'],8), $this->ptStr($this->sec2min($l['time']),6), $this->ptStr($l['devagent'],20), $this->ptStr($l['devid'],12, true), $l['addinfo']);
+            return sprintf("%s%s%s%s%s%s%s%s", $process, $this->ptStr($l['ip'],16), $this->ptStr($l['user'],8), $this->ptStr($l['command'],8), $this->ptStr($this->sec2min($l['time']),6), $this->ptStr($l['devagent'], $this->serverLabels ? 6 : 20), $this->ptStr($l['devid'],12, true), $l['addinfo']);
      }
 
     /**

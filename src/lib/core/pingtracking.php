@@ -52,8 +52,8 @@ class PingTracking extends InterProcessData {
             $pings = $this->getData();
 
             // check if our ping is still in the list
-            if (isset($pings[self::$devid][self::$user][self::$pid])) {
-                unset($pings[self::$devid][self::$user][self::$pid]);
+            if (isset($pings[self::$devid][self::$user][self::$ipcProcessKey])) {
+                unset($pings[self::$devid][self::$user][self::$ipcProcessKey]);
                 $stat = $this->setData($pings);
             }
 
@@ -80,7 +80,7 @@ class PingTracking extends InterProcessData {
 
             // set the start time for the current process
             $this->checkArrayStructure($pings);
-            $pings[self::$devid][self::$user][self::$pid] = self::$start;
+            $pings[self::$devid][self::$user][self::$ipcProcessKey] = self::$start;
             $stat = $this->setData($pings);
             $this->releaseMutex();
         }
@@ -107,14 +107,15 @@ class PingTracking extends InterProcessData {
 
         // check if there is another (and newer) active ping connection
         if (is_array($pings) && isset($pings[self::$devid][self::$user]) && count($pings[self::$devid][self::$user]) > 1) {
-            foreach ($pings[self::$devid][self::$user] as $pid=>$starttime)
+            foreach ($pings[self::$devid][self::$user] as $processKey=>$starttime)
                 if ($starttime > self::$start) {
                     return true;
                 }
                 elseif ($starttime == self::$start) {
-                    // Arbitrary decision to differentiate multiple processes that started at the same second for the same user. Compare PIDs
-                    // If the other process has a bigger PID then kill this process
-                    if ($pid > self::$pid) {
+                    // Keep the numeric PID tie-break, then compare keys for equal PIDs.
+                    $pid = (int) $processKey;
+                    if ($pid > self::$pid ||
+                        ($pid === self::$pid && strcmp((string) $processKey, (string) self::$ipcProcessKey) > 0)) {
                         return true;
                     }
                 }
