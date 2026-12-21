@@ -54,13 +54,11 @@ class SyncAppointmentException extends SyncAppointment {
         }
         // AS 16.0+ use instanceid
         else {
-            // overwrite SYNC_AIRSYNCBASE_INSTANCEID definition here
-            $this->mapping += array(
-                SYNC_AIRSYNCBASE_INSTANCEID                             => array (  self::STREAMER_VAR => "instanceid",
-                                                                                    self::STREAMER_TYPE => self::STREAMER_TYPE_DATE,
-                                                                                    self::STREAMER_CHECKS => [self::STREAMER_CHECK_REQUIRED => self::STREAMER_CHECK_SETONE],
-                                                                                    self::STREAMER_RONOTIFY => true),
-            );
+            // overwrite SYNC_AIRSYNCBASE_INSTANCEID definition here: SyncAppointment defines it as ignored, and += would keep that
+            $this->mapping[SYNC_AIRSYNCBASE_INSTANCEID] = array (       self::STREAMER_VAR => "instanceid",
+                                                                        self::STREAMER_TYPE => self::STREAMER_TYPE_DATE,
+                                                                        self::STREAMER_CHECKS => [self::STREAMER_CHECK_REQUIRED => self::STREAMER_CHECK_SETONE],
+                                                                        self::STREAMER_RONOTIFY => true);
         }        
               
 
