@@ -36,6 +36,8 @@ class BackendCalDAV extends BackendDiff {
     private $_caldav;
     private $_caldav_path;
     private $_collection = array();
+    // folders whose complete href/etag list has already been loaded in this request
+    private $_collectionLoaded = array();
 
     private $changessinkinit;
     private $sinkdata;
@@ -279,11 +281,18 @@ class BackendCalDAV extends BackendDiff {
             $path = $this->_caldav_path . substr($folderid, 1) . "/";
             ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->StatMessage Data doesn't exist for this item, querying caldav server for uid '%s' in folder '%s'", substr($id, 0, strlen($id)-4), $path));
             $e = $this->_caldav->GetEntryByUid(substr($id, 0, strlen($id)-4), $path, $type);
-            if ($e == null && count($e) <= 0) {
-                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->StatMessage No item on server with uid '%s' in folder '%s'", substr($id, 0, strlen($id)-4), $path));
-                return;
+            if (is_array($e) && isset($e[0]['href']) && $e[0]['href'] === $id) {
+                $data = $e[0];
             }
-            $data = $e[0];
+            else {
+                // The resource name does not have to match the UID (RFC 4791, 5.3.2), so look the item up by its href
+                ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->StatMessage No item on server with uid '%s' in folder '%s', trying href lookup", substr($id, 0, strlen($id)-4), $path));
+                $data = $this->_statByHref($folderid, $id, $path);
+                if ($data === null) {
+                    ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->StatMessage No item on server with href '%s' in folder '%s'", $id, $path));
+                    return;
+                }
+            }
         }
         $message = array();
         $message['id'] = $data['href'];
@@ -299,18 +308,25 @@ class BackendCalDAV extends BackendDiff {
     public function ChangeMessage($folderid, $id, $message, $contentParameters) {
         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->ChangeMessage('%s','%s')", $folderid,  $id));
 
+        $uid = null;
         if ($id) {
             $mod = $this->StatMessage($folderid, $id);
-            $etag = $mod['mod'];
+            $etag = isset($mod['mod']) ? $mod['mod'] : null;
+            // Keep the UID of the existing item, it can differ from the resource name
+            $uid = $this->_getExistingUid($folderid, $id);
         }
         else {
             $etag = "*";
             $id = sprintf("%s-%s.ics", gmdate("Ymd\THis\Z"), hash("md5", microtime()));
         }
 
+        if ($uid === null) {
+            $uid = substr($id, 0, strlen($id) - 4);
+        }
+
         $url = $this->_caldav_path . substr($folderid, 1) . "/" . $id;
 
-        $data = $this->_ParseASToVCalendar($message, $folderid, substr($id, 0, strlen($id) - 4));
+        $data = $this->_ParseASToVCalendar($message, $folderid, $uid);
 
         $etag_new = $this->CreateUpdateCalendar($data, $url, $etag);
 
@@ -321,6 +337,59 @@ class BackendCalDAV extends BackendDiff {
         $this->_collection[$id] = $item;
 
         return $this->StatMessage($folderid, $id);
+    }
+
+    /**
+     * Find an item by its href in the href/etag list of the folder.
+     * This is the list GetMessageList() uses, but without a time range, so the etag matches the one in the sync state.
+     * It is loaded at most once per folder and request.
+     *
+     * @param string $folderid
+     * @param string $id        resource name of the item
+     * @param string $path      path of the calendar
+     * @return array|null       array with 'href' and 'etag', null if there is no such item
+     */
+    private function _statByHref($folderid, $id, $path) {
+        if (!isset($this->_collectionLoaded[$folderid])) {
+            $this->_collectionLoaded[$folderid] = true;
+            if ($folderid[0] == "C") {
+                $msgs = $this->_caldav->GetEventsList(null, null, $path);
+            }
+            else {
+                $msgs = $this->_caldav->GetTodosList(null, null, null, null, $path);
+            }
+            foreach ($msgs as $e) {
+                if (isset($e['href']) && !array_key_exists($e['href'], $this->_collection)) {
+                    $this->_collection[$e['href']] = $e;
+                }
+            }
+        }
+        return isset($this->_collection[$id]) ? $this->_collection[$id] : null;
+    }
+
+    /**
+     * Read the UID of an existing item from the server.
+     *
+     * @param string $folderid
+     * @param string $id        resource name of the item
+     * @return string|null      null if the UID could not be read
+     */
+    private function _getExistingUid($folderid, $id) {
+        $path = $this->_caldav_path . substr($folderid, 1) . "/";
+        $href = $path . $id;
+        $messages = $this->_caldav->CalendarMultiget(array($href), $path);
+        if (empty($messages[$href])) {
+            ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->_getExistingUid('%s','%s'): no calendar data", $folderid, $id));
+            return null;
+        }
+        $ical = new iCalComponent($messages[$href]);
+        foreach ($ical->GetComponents($folderid[0] == "T" ? "VTODO" : "VEVENT") as $component) {
+            $uid = $component->GetPValue("UID");
+            if (!empty($uid)) {
+                return $uid;
+            }
+        }
+        return null;
     }
 
     /**
