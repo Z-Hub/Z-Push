@@ -549,6 +549,11 @@ EOFXMLGETXMLVCARD;
 //         ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCardDAV->carddav_backend->check_connection"));
         $result = $this->query($this->url, 'OPTIONS');
 
+        // No answer or a server error says nothing about the credentials: let the device retry later (503) instead of asking for the password (401)
+        if ($result['http_code'] == 0 || $result['http_code'] == 429 || $result['http_code'] >= 500) {
+            throw new ServiceUnavailableException(sprintf("carddav_backend->check_connection(): CardDAV server not available (HTTP %d)", $result['http_code']), 0, null, LOGLEVEL_WARN);
+        }
+
         $status = false;
         switch($result['http_code']) {
             case 200:

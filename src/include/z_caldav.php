@@ -140,6 +140,11 @@ class CalDAVClient {
 	public function CheckConnection() {
 		$result = $this->DoRequest($this->url, 'OPTIONS');
 
+		// No answer or a server error says nothing about the credentials: let the device retry later (503) instead of asking for the password (401)
+		if ($this->httpResponseCode == 0 || $this->httpResponseCode == 429 || $this->httpResponseCode >= 500) {
+			throw new ServiceUnavailableException(sprintf("CalDAVClient->CheckConnection(): CalDAV server not available (HTTP %d)", $this->httpResponseCode), 0, null, LOGLEVEL_WARN);
+		}
+
 		switch ($this->httpResponseCode) {
 			case 200:
 			case 207:
