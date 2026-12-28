@@ -1254,10 +1254,10 @@ class BackendCalDAV extends BackendDiff {
         $vevent = new iCalComponent();
         $vevent->SetType("VEVENT");
 
-        if (isset($data->dtstamp)) {
-            $vevent->AddProperty("DTSTAMP", gmdate("Ymd\THis\Z", $data->dtstamp));
-            $vevent->AddProperty("LAST-MODIFIED", gmdate("Ymd\THis\Z", $data->dtstamp));
-        }
+        // DTSTAMP is optional in ActiveSync. SyncAppointment->Check() sets it to 0 if it is missing, which would be 1970-01-01
+        $dtstamp = !empty($data->dtstamp) ? $data->dtstamp : time();
+        $vevent->AddProperty("DTSTAMP", gmdate("Ymd\THis\Z", $dtstamp));
+        $vevent->AddProperty("LAST-MODIFIED", gmdate("Ymd\THis\Z", $dtstamp));
         if (isset($data->starttime)) {
             if ($data->alldayevent == 1) {
                 $vevent->AddProperty("DTSTART", $this->_GetDateFromUTC("Ymd", $data->starttime, $data->timezone), array("VALUE" => "DATE"));
