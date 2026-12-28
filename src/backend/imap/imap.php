@@ -779,6 +779,15 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         // Reconnect IMAP server
         $this->imap_reconnect();
 
+        // Without a connection the imap functions below throw a TypeError (PHP 8). Report no changes, the next round reconnects
+        if (!$this->mbox) {
+            ZLog::Write(LOGLEVEL_WARN, "BackendIMAP->ChangesSink(): no IMAP connection, skipping this round");
+            while ($stopat > time()) {
+                sleep(1);
+            }
+            return $notifications;
+        }
+
         // Check folder hierarchy and create change
         if (count(array_diff($this->folderhierarchy, $this->get_folder_list())) > 0) {
             ZLog::Write(LOGLEVEL_DEBUG, "BackendIMAP->ChangesSink(): Changes in folder hierarchy detected!!");
