@@ -154,6 +154,19 @@ class CalDAVClient {
 
 
 	/**
+	 * Check if the last request returned a complete multistatus response.
+	 * A 404 is a valid answer as well: the calendar does not exist (anymore).
+	 *
+	 * @return boolean
+	 */
+	public function IsListComplete() {
+		if ($this->httpResponseCode == 404) {
+			return true;
+		}
+		return $this->httpResponseCode == 207 && preg_match('#(</([\w.-]+:)?multistatus>|<([\w.-]+:)?multistatus[^>]*/>)\s*$#', (string) $this->httpResponseBody) === 1;
+	}
+
+	/**
 	 * Disconnect curl connection
 	 *
 	 */
