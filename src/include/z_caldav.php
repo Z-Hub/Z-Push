@@ -842,6 +842,63 @@ EOXML;
 	}
 
 	/**
+	 * Get a list of all events or todos of a calendar by an initial sync-collection REPORT (RFC 6578).
+	 * The server does not have to read the calendar data for this, so it is much faster than a calendar-query on large calendars.
+	 *
+	 * @param string    $relative_url The URL relative to the base_url specified when the calendar was opened.
+	 * @param string    $component    VEVENT or VTODO
+	 *
+	 * @return array|null An array of the relative URLs and etags as [['href'], ['etag']], null if the response can't be used
+	 */
+	public function GetItemList($relative_url, $component) {
+		$this->SetCalendar($relative_url);
+
+		$body = <<<EOXML
+<?xml version="1.0" encoding="utf-8"?>
+<D:sync-collection xmlns:D="DAV:">
+    <D:sync-token/>
+    <D:sync-level>1</D:sync-level>
+    <D:prop>
+        <D:getetag/>
+        <D:getcontenttype/>
+    </D:prop>
+</D:sync-collection>
+EOXML;
+
+		$this->SetDepth(1);
+		$this->DoRequest($this->calendar_url, "REPORT", $body, "text/xml");
+		if ($this->httpResponseCode != 207) {
+			return null;
+		}
+
+		$xml = @simplexml_load_string((string) $this->httpResponseBody);
+		if ($xml === false) {
+			return null;
+		}
+
+		$items = array();
+		foreach ($xml->children('DAV:')->response as $response) {
+			// no propstat: truncated result (RFC 6578, 3.6)
+			if (!isset($response->propstat->prop)) {
+				return null;
+			}
+			$prop = $response->propstat->prop;
+			$etag = (string) $prop->getetag;
+			// the component is an optional parameter of the content type (RFC 5545, 8.1)
+			if ($etag === '' || !preg_match('/component="?(\w+)/i', (string) $prop->getcontenttype, $matches)) {
+				return null;
+			}
+			if (strcasecmp($matches[1], $component) === 0) {
+				$items[] = array(
+					'href' => basename(rawurldecode((string) $response->href)),
+					'etag' => preg_replace('/^"?([^"]+)"?/', '$1', $etag),
+				);
+			}
+		}
+		return $items;
+	}
+
+	/**
 	 * Get a list of events in a range from $start to $finish.  The dates should be in the
 	 * format yyyymmddThhmmssZ and should be in GMT.  The events are returned as an
 	 * array of event parameter arrays. Unlike the original GetEvents, each event array will only contain the 'href' and 'etag' 
