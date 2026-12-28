@@ -310,7 +310,15 @@ class BackendCalDAV extends BackendDiff {
 
         $url = $this->_caldav_path . substr($folderid, 1) . "/" . $id;
 
-        $data = $this->_ParseASToVCalendar($message, $folderid, substr($id, 0, strlen($id) - 4));
+        if ($etag != "*" && $folderid[0] == "C" && Request::GetProtocolVersion() >= 16.0) {
+            $data = $this->_MergeASIntoVCalendar($message, $folderid, $id);
+        }
+        else {
+            if ($folderid[0] == "C" && Request::GetProtocolVersion() >= 16.0 && $message->alldayevent == 1) {
+                $this->_NormalizeAllday($message, array("starttime" => true, "endtime" => true));
+            }
+            $data = $this->_ParseASToVCalendar($message, $folderid, substr($id, 0, strlen($id) - 4));
+        }
 
         $etag_new = $this->CreateUpdateCalendar($data, $url, $etag);
 
@@ -622,7 +630,7 @@ class BackendCalDAV extends BackendDiff {
                     $rec_tzid = $message->timezone;
                 }
 
-                $exception->exceptionstarttime = TimezoneUtil::MakeUTCDate($recurrence_id->Value(), $rec_tzid);
+                $exception->exceptionstarttime = $exception->instanceid = TimezoneUtil::MakeUTCDate($recurrence_id->Value(), $rec_tzid);
                 $exception->deleted = "0";
                 if (!isset($message->exceptions)) {
                     $message->exceptions = array();
@@ -690,7 +698,28 @@ class BackendCalDAV extends BackendDiff {
                     break;
 
                 case "LOCATION":
-                    $message->location = $property->Value();
+                    // AS 16 uses AirSyncBase:Location
+                    if (Request::GetProtocolVersion() >= 16.0) {
+                        if (!isset($message->location2)) {
+                            $message->location2 = new SyncLocation();
+                        }
+                        $message->location2->displayname = $property->Value();
+                    }
+                    else {
+                        $message->location = $property->Value();
+                    }
+                    break;
+
+                case "GEO":
+                case "X-APPLE-STRUCTURED-LOCATION":
+                    // GEO:46.5;6.6 or X-APPLE-STRUCTURED-LOCATION;VALUE=URI;...:geo:46.5,6.6
+                    if (Request::GetProtocolVersion() >= 16.0 && preg_match('/^(?:geo:)?(-?[\d.]+)[;,](-?[\d.]+)/i', $property->Value(), $coordinates)) {
+                        if (!isset($message->location2)) {
+                            $message->location2 = new SyncLocation();
+                        }
+                        $message->location2->latitude = $coordinates[1];
+                        $message->location2->longitude = $coordinates[2];
+                    }
                     break;
 
                 case "DTEND":
@@ -905,7 +934,7 @@ class BackendCalDAV extends BackendDiff {
                     foreach($exceptionDateTimes as $exceptionDateTime) {
                         $exception = new SyncAppointmentException();
                         $exception->deleted = "1";
-                        $exception->exceptionstarttime = TimezoneUtil::MakeUTCDate($exceptionDateTime);
+                        $exception->exceptionstarttime = $exception->instanceid = TimezoneUtil::MakeUTCDate($exceptionDateTime, TimezoneUtil::GetPhpSupportedTimezone($property->GetParameterValue("TZID")));
                         $message->exceptions[] = $exception;
                     }
                     break;
@@ -1114,15 +1143,16 @@ class BackendCalDAV extends BackendDiff {
      * @param string $data
      * @param string $folderid
      * @param string $id
+     * @param string $tzid      (opt) timezone to use instead of the one sent by the client
      */
-    private function _ParseASToVCalendar($data, $folderid, $id) {
+    private function _ParseASToVCalendar($data, $folderid, $id, $tzid = null) {
         $ical = new iCalComponent();
         $ical->SetType("VCALENDAR");
         $ical->AddProperty("VERSION", "2.0");
         $ical->AddProperty("PRODID", "-//z-push-contrib//NONSGML Z-Push-contrib Calendar//EN");
         $ical->AddProperty("CALSCALE", "GREGORIAN");
 
-        if (isset($data->timezone) && isset($data->starttime) && ($tzid = $this->tzidFromMSTZ($data->timezone, $data->starttime))) {
+        if (isset($data->starttime) && ($tzid || (isset($data->timezone) && ($tzid = $this->tzidFromMSTZ($data->timezone, $data->starttime))))) {
             $tzpar = array("TZID" => $tzid);
 
             // Add timezone
@@ -1243,6 +1273,429 @@ class BackendCalDAV extends BackendDiff {
     }
 
     /**
+     * Get the text for the LOCATION property from an AS 16 location.
+     * @param SyncLocation $location
+     * @return string
+     */
+    private function _GetLocationText($location) {
+        $name = trim((string) $location->displayname);
+        $street = trim((string) $location->street);
+        // the display name may already contain the address
+        if ($name !== "" && ($street === "" || strpos($name, $street) !== false)) {
+            return $name;
+        }
+        $address = array($street, trim($location->postalcode . " " . $location->city), $location->state, $location->country);
+        $address = implode(", ", array_filter(array_map("trim", array_map("strval", $address)), "strlen"));
+        return trim($name . "\n" . $address);
+    }
+
+    /**
+     * Apply an AS 16 change to the existing VCALENDAR.
+     *
+     * Elements the client did not send are ghosted and keep their value (MS-ASCAL 3.1.5.3). A change or deletion with an
+     * InstanceId only affects this occurrence of the series (MS-ASAIRS 2.2.2.25).
+     *
+     * @param SyncAppointment $data
+     * @param string $folderid
+     * @param string $id        resource name
+     * @throws StatusException
+     * @return string           VCALENDAR
+     */
+    private function _MergeASIntoVCalendar($data, $folderid, $id) {
+        $path = $this->_caldav_path . substr($folderid, 1) . "/";
+        $messages = $this->_caldav->CalendarMultiget(array($path . $id), $path);
+        $cal = $this->_SplitComponent(isset($messages[$path . $id]) ? $messages[$path . $id] : "");
+        $master = null;
+        foreach ($cal['components'] as $k => $component) {
+            if ($component['type'] == "VEVENT" && !$this->_GetLines($component, "RECURRENCE-ID")) {
+                $master = $k;
+                break;
+            }
+        }
+        if ($master === null) {
+            throw new StatusException(sprintf("BackendCalDAV->_MergeASIntoVCalendar('%s','%s'): could not read the existing event", $folderid, $id), $cal['components'] ? SYNC_STATUS_CLIENTSERVERCONVERSATIONERROR : SYNC_STATUS_SERVERERROR);
+        }
+
+        $old = $cal['components'][$master];
+        $dtstart = new iCalProp($this->_Unfold(current($this->_GetLines($old, "DTSTART"))));
+        $allday = strlen($dtstart->Value()) == 8;
+        $start = $this->_GetTimestamp($dtstart);
+        $end = $start;
+        foreach ($this->_GetLines($old, "DTEND") as $line) {
+            $end = $this->_GetTimestamp(new iCalProp($this->_Unfold($line)));
+        }
+        foreach ($this->_GetLines($old, "DURATION") as $line) {
+            $duration = new iCalProp($this->_Unfold($line));
+            $end = date_create("@" . $start)->add(new DateInterval(ltrim($duration->Value(), "+")))->getTimestamp();
+        }
+
+        $sent = $data->GetDecodedVars();
+        if (empty($data->dtstamp)) {
+            $data->dtstamp = time();
+        }
+
+        if (empty($data->instanceid)) {
+            $this->_MergeEvent($cal, $master, $data, $sent, $id, $allday, $start, $end);
+        }
+        else {
+            if (!$this->_GetLines($old, "RRULE") && !$this->_GetLines($old, "RDATE")) {
+                throw new StatusException(sprintf("BackendCalDAV->_MergeASIntoVCalendar('%s','%s'): InstanceId '%s' sent, but the event is not recurring", $folderid, $id, $data->instanceid), SYNC_STATUS_OBJECTNOTFOUND);
+            }
+            $this->_MergeOccurrence($cal, $master, $data, $sent, $id, $dtstart, $allday, $start, $end);
+        }
+        return $this->_JoinComponent($cal);
+    }
+
+    /**
+     * Apply a change of a single event or of a whole series.
+     */
+    private function _MergeEvent(&$cal, $master, $data, $sent, $id, $allday, $start, $end) {
+        $old = $cal['components'][$master];
+        $rrule = current($this->_GetLines($old, "RRULE"));
+
+        // Changing the recurrence pattern or the start or end of a series deletes its exceptions (MS-ASCAL 2.2.2.22)
+        $keepExceptions = $rrule !== false;
+        if ($rrule !== false && isset($sent['recurrence'])) {
+            $prop = new iCalProp($this->_Unfold($rrule));
+            if (isset($data->recurrence) && $this->_IsSameRecurrence($data->recurrence, $this->_ParseRecurrence($prop->Value(), "vevent"), $start)) {
+                // keep the original rule, it can contain parts ActiveSync does not support
+                unset($sent['recurrence']);
+            }
+            else {
+                $keepExceptions = false;
+            }
+        }
+        $newAllday = isset($sent['alldayevent']) ? $data->alldayevent == 1 : $allday;
+        if ($newAllday) {
+            $this->_NormalizeAllday($data, $sent);
+        }
+        foreach (array("starttime" => $start, "endtime" => $end) as $var => $value) {
+            if (isset($sent[$var]) && ($newAllday != $allday || !$this->_IsSameTime($data->$var, $value, $allday))) {
+                $keepExceptions = false;
+            }
+        }
+
+        // the start and end times depend on each other
+        if (isset($sent['starttime']) || isset($sent['endtime']) || $newAllday != $allday) {
+            $data->starttime = isset($sent['starttime']) ? $data->starttime : $start;
+            $data->endtime = isset($sent['endtime']) ? $data->endtime : $end;
+            $data->alldayevent = $newAllday ? 1 : 0;
+            $sent['starttime'] = $sent['endtime'] = true;
+        }
+
+        $new = $this->_GenerateEvent($cal, $data, $id, $this->_GetEventTimezone($data, $old));
+        $new = $this->_KeepGhosted($new, $old, $sent);
+        if ($keepExceptions) {
+            $new['lines'] = array_merge($new['lines'], $this->_GetLines($old, array("EXDATE", "RDATE", "EXRULE")));
+        }
+
+        foreach ($cal['components'] as $k => $component) {
+            if ($component['type'] != "VEVENT" || $k === $master) {
+                continue;
+            }
+            if (!$keepExceptions) {
+                unset($cal['components'][$k]);
+                continue;
+            }
+            // what an exception had in common with the series, it takes over from the changed series
+            foreach (array("subject", "location2", "sensitivity", "asbody", "busystatus", "meetingstatus", "attendees", "categories") as $var) {
+                $names = array_keys(array_filter(self::$ghostedProperties, function ($vars) use ($var) {
+                    return in_array($var, $vars);
+                }));
+                if ($this->_GetLines($component, $names) == $this->_GetLines($old, $names)) {
+                    $component['lines'] = array_merge($this->_RemoveLines($component, $names), $this->_GetLines($new, $names));
+                }
+            }
+            if ($component['components'] == $old['components']) {
+                $component['components'] = $new['components'];
+            }
+            $cal['components'][$k] = $component;
+        }
+        $cal['components'][$master] = $new;
+    }
+
+    /**
+     * Apply the change or deletion of a single occurrence of a series.
+     */
+    private function _MergeOccurrence(&$cal, $master, $data, $sent, $id, $dtstart, $allday, $start, $end) {
+        // InstanceId is the original start time of the occurrence
+        $instance = Utils::parseDate($data->instanceid);
+        if ($allday) {
+            $instance = $this->_GetMidnight($instance);
+        }
+
+        $base = null;
+        $position = count($cal['components']);
+        foreach ($cal['components'] as $k => $component) {
+            foreach ($component['type'] == "VEVENT" ? $this->_GetLines($component, "RECURRENCE-ID") : array() as $line) {
+                if ($this->_IsSameTime($this->_GetTimestamp(new iCalProp($this->_Unfold($line))), $instance, $allday)) {
+                    $base = $component;
+                    $position = $k;
+                }
+            }
+        }
+
+        // EXDATE and RECURRENCE-ID have to be in the format of DTSTART
+        $time = $allday ? date("Ymd", $instance) : self::DAVDateTimeInTimezone($instance, substr($dtstart->Value(), -1) == "Z" ? "Z" : TimezoneUtil::GetPhpSupportedTimezone($dtstart->GetParameterValue("TZID")));
+        preg_match('/^DTSTART((?:;[^=:;]+=(?:"[^"]*"|[^":;]*))*):/i', $this->_Unfold(current($this->_GetLines($cal['components'][$master], "DTSTART"))), $matches);
+        $time = $matches[1] . ":" . $time;
+
+        if (!empty($data->instanceiddelete)) {
+            unset($cal['components'][$position]);
+            $modified = gmdate("Ymd\THis\Z", $data->dtstamp);
+            $lines = $this->_RemoveLines($cal['components'][$master], array("DTSTAMP", "LAST-MODIFIED"));
+            $cal['components'][$master]['lines'] = array_merge($lines, array("DTSTAMP:" . $modified, "LAST-MODIFIED:" . $modified, "EXDATE" . $time));
+            return;
+        }
+
+        if ($base === null) {
+            // a new exception starts as a copy of the series
+            $base = $cal['components'][$master];
+            $base['lines'] = $this->_RemoveLines($base, array("DTSTART", "DTEND", "DURATION", "RRULE", "EXDATE", "RDATE", "EXRULE"));
+            $data->starttime = isset($sent['starttime']) ? $data->starttime : $instance;
+            if (!isset($sent['endtime'])) {
+                $data->endtime = $allday ? strtotime("+" . round(($end - $start) / 86400) . " days", $data->starttime) : $data->starttime + $end - $start;
+            }
+            $sent['starttime'] = $sent['endtime'] = true;
+        }
+        $data->alldayevent = $allday ? 1 : 0;
+        if ($allday) {
+            $this->_NormalizeAllday($data, $sent);
+        }
+        // an occurrence can't be recurring
+        $data->recurrence = null;
+        unset($sent['recurrence']);
+
+        $new = $this->_KeepGhosted($this->_GenerateEvent($cal, $data, $id, $this->_GetEventTimezone($data, $cal['components'][$master])), $base, $sent);
+        $new['lines'][] = "RECURRENCE-ID" . $time;
+        $cal['components'][$position] = $new;
+    }
+
+    // iCalendar properties and the ActiveSync variables they are generated from
+    private static $ghostedProperties = array(
+        "DTSTART" => array("starttime"),
+        "DTEND" => array("endtime"),
+        "DURATION" => array("endtime"),
+        "SUMMARY" => array("subject"),
+        "LOCATION" => array("location2"),
+        "GEO" => array("location2"),
+        "X-APPLE-STRUCTURED-LOCATION" => array("location2"),
+        "RRULE" => array("recurrence"),
+        "CLASS" => array("sensitivity"),
+        "DESCRIPTION" => array("asbody", "body", "rtf"),
+        "X-ALT-DESC" => array("asbody", "body", "rtf"),
+        "TRANSP" => array("busystatus"),
+        "X-MICROSOFT-CDO-BUSYSTATUS" => array("busystatus"),
+        "X-MICROSOFT-CDO-INTENDEDSTATUS" => array("busystatus"),
+        "STATUS" => array("meetingstatus"),
+        "X-MICROSOFT-DISALLOW-COUNTER" => array("meetingstatus", "disallownewtimeprop"),
+        "ORGANIZER" => array("attendees", "organizeremail"),
+        "ATTENDEE" => array("attendees"),
+        "CATEGORIES" => array("categories"),
+        "X-MICROSOFT-CDO-ALLDAYEVENT" => array("alldayevent", "starttime", "endtime"),
+    );
+
+    /**
+     * Take over everything from the existing event the client did not send.
+     * @param array $new
+     * @param array $old
+     * @param array $sent   variables sent by the client as keys
+     * @return array
+     */
+    private function _KeepGhosted($new, $old, $sent) {
+        // An unchanged location keeps its details
+        if (isset($sent['location2']) && $this->_GetValue($new, "LOCATION") === $this->_GetValue($old, "LOCATION") && ($this->_GetLines($old, "X-APPLE-STRUCTURED-LOCATION") || !$this->_GetLines($new, "GEO"))) {
+            unset($sent['location2']);
+        }
+
+        $kept = array();
+        $names = array_unique(array_merge(array_map(array($this, "_GetName"), $old['lines']), array_keys(self::$ghostedProperties)));
+        foreach ($names as $name) {
+            // set for every change
+            if (in_array($name, array("DTSTAMP", "LAST-MODIFIED", "RECURRENCE-ID", "EXDATE", "RDATE", "EXRULE"))) {
+                continue;
+            }
+            if (isset(self::$ghostedProperties[$name]) && array_intersect_key($sent, array_flip(self::$ghostedProperties[$name]))) {
+                continue;
+            }
+            $new['lines'] = $this->_RemoveLines($new, $name);
+            $kept = array_merge($kept, $this->_GetLines($old, $name));
+        }
+        $new['lines'] = array_merge($new['lines'], $kept);
+
+        // VALARM
+        if (!isset($sent['reminder'])) {
+            $new['components'] = $old['components'];
+        }
+        return $new;
+    }
+
+    /**
+     * Generate a VEVENT from the data of the client and add its timezone to the calendar.
+     */
+    private function _GenerateEvent(&$cal, $data, $id, $tzid) {
+        // attendees are only written for a meeting
+        if (!empty($data->attendees) && empty($data->meetingstatus)) {
+            $data->meetingstatus = 1;
+        }
+        $data->exceptions = null;
+        $generated = $this->_SplitComponent($this->_ParseASToVCalendar($data, "C", substr($id, 0, strlen($id) - 4), $tzid));
+        $tzids = array();
+        foreach ($cal['components'] as $component) {
+            if ($component['type'] == "VTIMEZONE") {
+                $tzids[] = $this->_GetValue($component, "TZID");
+            }
+        }
+        foreach ($generated['components'] as $component) {
+            if ($component['type'] == "VEVENT") {
+                $event = $component;
+            }
+            elseif (!in_array($this->_GetValue($component, "TZID"), $tzids)) {
+                $cal['components'][] = $component;
+            }
+        }
+        return $event;
+    }
+
+    /**
+     * Split an iCalendar component into its property lines and subcomponents, without changing the text of the lines.
+     * @param string $data
+     * @return array        array with 'type', 'lines' and 'components'
+     */
+    private function _SplitComponent($data) {
+        $stack = array(array('type' => "", 'lines' => array(), 'components' => array()));
+        // don't split folded lines
+        foreach (preg_split('/\r?\n(?![ \t])/', trim($data)) as $line) {
+            if (stripos($line, "BEGIN:") === 0) {
+                $stack[] = array('type' => strtoupper(trim(substr($line, 6))), 'lines' => array(), 'components' => array());
+            }
+            elseif (stripos($line, "END:") === 0 && count($stack) > 1) {
+                $component = array_pop($stack);
+                $stack[count($stack) - 1]['components'][] = $component;
+            }
+            elseif (trim($line) !== "") {
+                $stack[count($stack) - 1]['lines'][] = $line;
+            }
+        }
+        return isset($stack[0]['components'][0]) ? $stack[0]['components'][0] : $stack[0];
+    }
+
+    private function _JoinComponent($component) {
+        $data = "BEGIN:" . $component['type'] . "\r\n";
+        foreach ($component['lines'] as $line) {
+            $data .= preg_replace('/\r?\n/', "\r\n", $line) . "\r\n";
+        }
+        // timezones first
+        foreach (array(true, false) as $timezones) {
+            foreach ($component['components'] as $sub) {
+                if (($sub['type'] == "VTIMEZONE") === $timezones) {
+                    $data .= $this->_JoinComponent($sub);
+                }
+            }
+        }
+        return $data . "END:" . $component['type'] . "\r\n";
+    }
+
+    private function _Unfold($line) {
+        return preg_replace('/\r?\n[ \t]/', "", $line);
+    }
+
+    private function _GetName($line) {
+        return strtoupper(preg_replace('/[;:].*$/s', "", $this->_Unfold($line)));
+    }
+
+    // $names is one property name or an array of them
+    private function _GetLines($component, $names) {
+        return array_values(array_filter($component['lines'], function ($line) use ($names) {
+            return in_array($this->_GetName($line), (array) $names);
+        }));
+    }
+
+    private function _RemoveLines($component, $names) {
+        return array_values(array_filter($component['lines'], function ($line) use ($names) {
+            return !in_array($this->_GetName($line), (array) $names);
+        }));
+    }
+
+    private function _GetValue($component, $name) {
+        foreach ($this->_GetLines($component, $name) as $line) {
+            $property = new iCalProp($this->_Unfold($line));
+            return $property->Value();
+        }
+        return null;
+    }
+
+    private function _GetTimestamp($property) {
+        return TimezoneUtil::MakeUTCDate($property->Value(), TimezoneUtil::GetPhpSupportedTimezone($property->GetParameterValue("TZID")));
+    }
+
+    /**
+     * Get the timezone for a changed event. The existing one is kept, unless the client sent one with different offsets.
+     * @return string|null      null for UTC
+     */
+    private function _GetEventTimezone($data, $component) {
+        $dtstart = new iCalProp($this->_Unfold(current($this->_GetLines($component, "DTSTART"))));
+        $tzid = substr($dtstart->Value(), -1) == "Z" ? null : TimezoneUtil::GetPhpSupportedTimezone($dtstart->GetParameterValue("TZID"));
+        if (isset($data->timezone) && isset($data->starttime) && ($sent = self::tzidFromMSTZ($data->timezone, $data->starttime))) {
+            foreach (array("-01-01", "-07-01") as $day) {
+                $date = date_create(gmdate("Y", $data->starttime) . $day, timezone_open("UTC"));
+                if ($tzid === null || timezone_offset_get(timezone_open($tzid), $date) != timezone_offset_get(timezone_open($sent), $date)) {
+                    return $sent;
+                }
+            }
+        }
+        return $tzid;
+    }
+
+    /**
+     * The date of an all-day event is sent either without a time (AS 16) or as midnight in a timezone.
+     */
+    private function _GetMidnight($timestamp, $timezone = null) {
+        return strtotime($timestamp % 86400 == 0 ? gmdate("Y-m-d", $timestamp) : $this->_GetDateFromUTC("Y-m-d", $timestamp, $timezone));
+    }
+
+    private function _NormalizeAllday($data, $sent) {
+        foreach (array("starttime", "endtime") as $var) {
+            if (isset($sent[$var]) && isset($data->$var)) {
+                $data->$var = $this->_GetMidnight($data->$var, $data->timezone);
+            }
+        }
+        $data->timezone = null;
+    }
+
+    /**
+     * Compare two recurrence patterns, parts that are not set result from the start of the series.
+     */
+    private function _IsSameRecurrence($a, $b, $start) {
+        $patterns = array();
+        foreach (array($a, $b) as $recurrence) {
+            $byday = !empty($recurrence->weekofmonth);
+            $pattern = array(
+                $recurrence->type == "3" ? 2 : (int) $recurrence->type,
+                max(1, (int) $recurrence->interval),
+                (int) $recurrence->occurrences,
+                empty($recurrence->until) ? "" : date("Ymd", $recurrence->until),
+                (int) $recurrence->weekofmonth,
+            );
+            if ($recurrence->type == "0" || $recurrence->type == "1" || $byday) {
+                $pattern[] = (int) (empty($recurrence->dayofweek) ? ($recurrence->type == "0" ? 0 : 1 << date("w", $start)) : $recurrence->dayofweek);
+            }
+            else {
+                $pattern[] = (int) (empty($recurrence->dayofmonth) ? date("j", $start) : $recurrence->dayofmonth);
+            }
+            if ($recurrence->type == "5" || $recurrence->type == "6") {
+                $pattern[] = (int) (empty($recurrence->monthofyear) ? date("n", $start) : $recurrence->monthofyear);
+            }
+            $patterns[] = $pattern;
+        }
+        return $patterns[0] == $patterns[1];
+    }
+
+    private function _IsSameTime($a, $b, $allday) {
+        return $allday ? date("Ymd", $a) == date("Ymd", $b) : $a == $b;
+    }
+
+    /**
      * Generate a VEVENT from a SyncAppointment(Exception).
      * @param string $data
      * @param string $id
@@ -1271,6 +1724,16 @@ class BackendCalDAV extends BackendDiff {
         }
         if (isset($data->location)) {
             $vevent->AddProperty("LOCATION", $data->location);
+        }
+        // AS 16
+        elseif (isset($data->location2)) {
+            $location = $this->_GetLocationText($data->location2);
+            if ($location !== "") {
+                $vevent->AddProperty("LOCATION", $location);
+            }
+            if (is_numeric($data->location2->latitude) && is_numeric($data->location2->longitude)) {
+                $vevent->AddProperty("GEO", $data->location2->latitude . ";" . $data->location2->longitude);
+            }
         }
         if (isset($data->endtime)) {
             if ($data->alldayevent == 1) {
@@ -1864,6 +2327,10 @@ class BackendCalDAV extends BackendDiff {
     //This returns a timezone that matches the timezonestring.
     //We can't be sure this is the one you chose, as multiple timezones have same timezonestring
     private function _GetTimezoneFromString($tz_string) {
+        // AS 16 clients don't send a timezone for all-day events
+        if (empty($tz_string)) {
+            return date_default_timezone_get();
+        }
         //Get a list of all timezones
         $identifiers = DateTimeZone::listIdentifiers();
         //Try the default timezone first

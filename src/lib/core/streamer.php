@@ -58,6 +58,9 @@ class Streamer implements Serializable {
     public $flags;
     public $content;
 
+    // variables of the elements received by Decode(), even if they were empty
+    protected $decodedVars = array();
+
     /**
      * Constructor
      *
@@ -95,6 +98,11 @@ class Streamer implements Serializable {
             $entity = $decoder->getElement();
 
             if($entity[EN_TYPE] == EN_TYPE_STARTTAG) {
+                // remember which elements were sent, empty ones included
+                if (isset($this->mapping[$entity[EN_TAG]])) {
+                    $this->decodedVars[$this->mapping[$entity[EN_TAG]][self::STREAMER_VAR]] = true;
+                }
+
                 if(! ($entity[EN_FLAGS] & EN_FLAGS_CONTENT)) {
                     $map = $this->mapping[$entity[EN_TAG]];
                     if (isset($map[self::STREAMER_ARRAY])) {
