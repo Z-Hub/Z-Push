@@ -220,7 +220,16 @@ class BackendCalDAV extends BackendDiff {
         $finish = gmdate("Ymd\THis\Z", CALDAV_MAX_SYNC_PERIOD);
 
         $path = $this->_caldav_path . substr($folderid, 1) . "/";
-        if ($folderid[0] == "C") {
+        $msgs = null;
+        // sync-collection has no time range filter, so it can only be used if all items are requested
+        if (CALDAV_SUPPORTS_SYNC && ($folderid[0] == "T" || $cutoffdate == 0)) {
+            $msgs = $this->_caldav->GetItemList($path, $folderid[0] == "C" ? "VEVENT" : "VTODO");
+        }
+
+        if ($msgs !== null) {
+            ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->GetMessageList(): got %d items by sync-collection", count($msgs)));
+        }
+        elseif ($folderid[0] == "C") {
             $msgs = $this->_caldav->GetEventsList($begin, $finish, $path);
         }
         else {
