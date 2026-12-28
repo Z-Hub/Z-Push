@@ -227,6 +227,11 @@ class BackendCalDAV extends BackendDiff {
             $msgs = $this->_caldav->GetTodosList(null, null, null, null, $path);
         }
 
+        // An empty or partial list would be exported as deletions, so abort and let the device retry
+        if (!$this->_caldav->IsListComplete()) {
+            throw new StatusException(sprintf("BackendCalDAV->GetMessageList('%s'): the CalDAV server did not return a complete list", $folderid), SYNC_STATUS_SERVERERROR, null, LOGLEVEL_WARN);
+        }
+
         $messages = array();
         foreach ($msgs as $e) {
             $id = $e['href'];

@@ -436,7 +436,8 @@ class BackendCardDAV extends BackendDiff implements ISearchProvider {
             }
 
             if ($vcards === false) {
-                ZLog::Write(LOGLEVEL_ERROR, sprintf("BackendCardDAV->GetMessageList - Error getting the vcards"));
+                // An empty or partial list would be exported as deletions, so abort and let the device retry
+                throw new StatusException(sprintf("BackendCardDAV->GetMessageList('%s'): could not get the vcards of '%s'", $folderid, $addressbook), SYNC_STATUS_SERVERERROR, null, LOGLEVEL_WARN);
             }
             else {
                 $xml_vcards = new SimpleXMLElement($vcards);

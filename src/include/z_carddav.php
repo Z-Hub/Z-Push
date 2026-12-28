@@ -758,6 +758,11 @@ EOFXMLGETXMLVCARD;
 </xsl:stylesheet>
 EOFXSL;
 
+        // loadXML() throws a ValueError on an empty string (PHP 8), which is not an Exception and would abort the whole request
+        if (trim((string) $response) === '') {
+            throw new Exception('The CardDAV server returned an empty response.', self::EXCEPTION_MALFORMED_XML_RESPONSE);
+        }
+
         $dom = new DOMDocument();
         $dom->loadXML($response);
         $stylesheet = new DOMDocument();
