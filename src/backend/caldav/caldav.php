@@ -719,6 +719,9 @@ class BackendCalDAV extends BackendDiff {
                         }
                         $message->location2->latitude = $coordinates[1];
                         $message->location2->longitude = $coordinates[2];
+                        if ($property->Name() == "GEO") {
+                            $locationTitle = (string) $property->GetParameterValue("X-TITLE");
+                        }
                     }
                     break;
 
@@ -966,6 +969,13 @@ class BackendCalDAV extends BackendDiff {
 
                 default:
                     ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendCalDAV->_ParseVEventToSyncObject(): '%s' is not yet supported.", $property->Name()));
+            }
+        }
+
+        if (isset($message->location2)) {
+            $this->_SplitLocationText($message->location2, isset($locationTitle) ? $locationTitle : "");
+            if ((string) $message->location2->displayname === "" && !isset($message->location2->latitude)) {
+                unset($message->location2);
             }
         }
 
@@ -1274,19 +1284,54 @@ class BackendCalDAV extends BackendDiff {
 
     /**
      * Get the text for the LOCATION property from an AS 16 location.
+     * The first line is the name, followed by the address (like Apple clients do it).
      * @param SyncLocation $location
      * @return string
      */
     private function _GetLocationText($location) {
         $name = trim((string) $location->displayname);
         $street = trim((string) $location->street);
-        // the display name may already contain the address
-        if ($name !== "" && ($street === "" || strpos($name, $street) !== false)) {
-            return $name;
-        }
         $address = array($street, trim($location->postalcode . " " . $location->city), $location->state, $location->country);
         $address = implode(", ", array_filter(array_map("trim", array_map("strval", $address)), "strlen"));
+        // iOS sends the address as annotation
+        if ($address === "") {
+            $address = trim((string) $location->annotation);
+        }
+        // the display name may already contain the address
+        if ($address === "" || ($name !== "" && (strpos($name, $address) !== false || ($street !== "" && strpos($name, $street) !== false)))) {
+            return $name;
+        }
+        // do not repeat the name if the address starts with it
+        if ($name !== "" && strpos($address, $name . ",") === 0) {
+            $address = ltrim(substr($address, strlen($name)), ", ");
+        }
         return trim($name . "\n" . $address);
+    }
+
+    /**
+     * Get the X-TITLE parameter of GEO for a location name, without characters that would need escaping.
+     * @param string $name
+     * @return string
+     */
+    private function _GetLocationTitle($name) {
+        return trim(str_replace(array('"', "\\", ";", ":"), " ", (string) $name));
+    }
+
+    /**
+     * Split the LOCATION text into name (displayname) and address (annotation, this is what iOS uses).
+     * @param SyncLocation $location    displayname contains the LOCATION text
+     * @param string $title             X-TITLE parameter of the coordinates, if available
+     */
+    private function _SplitLocationText($location, $title) {
+        $parts = explode("\n", str_replace("\r\n", "\n", (string) $location->displayname), 2);
+        if ($title !== "" && $this->_GetLocationTitle($parts[0]) !== $title) {
+            // another client changed the text, so the coordinates belong to the previous location
+            $location->latitude = $location->longitude = null;
+        }
+        if (isset($parts[1]) && trim($parts[1]) !== "") {
+            $location->displayname = trim($parts[0]);
+            $location->annotation = trim($parts[1]);
+        }
     }
 
     /**
@@ -1732,7 +1777,8 @@ class BackendCalDAV extends BackendDiff {
                 $vevent->AddProperty("LOCATION", $location);
             }
             if (is_numeric($data->location2->latitude) && is_numeric($data->location2->longitude)) {
-                $vevent->AddProperty("GEO", $data->location2->latitude . ";" . $data->location2->longitude);
+                $title = $this->_GetLocationTitle(strtok($location, "\r\n"));
+                $vevent->AddProperty("GEO", $data->location2->latitude . ";" . $data->location2->longitude, $title !== "" ? array("X-TITLE" => '"' . $title . '"') : null);
             }
         }
         if (isset($data->endtime)) {
