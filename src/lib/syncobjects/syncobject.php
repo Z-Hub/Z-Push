@@ -94,6 +94,17 @@ abstract class SyncObject extends Streamer {
 
 
     /**
+     * Returns the variables the client sent, including those it sent empty.
+     * Unlike isset(), this is not affected by the default values set in Check().
+     *
+     * @access public
+     * @return array        variable names as keys
+     */
+    public function GetDecodedVars() {
+        return $this->decodedVars;
+    }
+
+    /**
      * Compares this a SyncObject to another.
      * In case that all available mapped fields are exactly EQUAL, it returns true
      *
