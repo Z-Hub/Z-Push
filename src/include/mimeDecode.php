@@ -855,7 +855,18 @@ class Mail_mimeDecode
                 try {
                      $text = @mb_convert_encoding($text, $this->_decode_headers, $charset);
                 } catch (\Error $e){
-                     //mb_convert_encoding/mb_check_encoding throws ValueError on PHP 8 if the supplied encoding is invalid
+                     // mbstring lacks Windows-1250. Convert only this RFC 2047 word.
+                     if ($this->_decode_headers === 'utf-8' && ($charset === 'windows-1250' || $charset === 'cp1250')) {
+                         $converted = false;
+                         if (function_exists('iconv')) {
+                             $converted = @iconv('WINDOWS-1250', 'UTF-8', $text);
+                             if ($converted === false) {
+                                 // An undefined byte can make strict conversion reject the whole word.
+                                 $converted = @iconv('WINDOWS-1250', 'UTF-8//IGNORE', $text);
+                             }
+                         }
+                         $text = $converted !== false ? $converted : mb_scrub($text, 'UTF-8');
+                     }
                 }
             }
             $input = str_replace($encoded, $text, $input);
