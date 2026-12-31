@@ -3104,16 +3104,23 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
      */
     private function settingsUserInformation(&$userinformation) {
         $userinformation->Status = SYNC_SETTINGSSTATUS_USERINFO_SUCCESS;
+
+        // with USE_FULLEMAIL_FOR_LOGIN the username already is the complete email address
+        $email = $this->username;
+        if (!USE_FULLEMAIL_FOR_LOGIN) {
+            $email = getDefaultEmailValue($this->username, $this->domain) ?: $this->username;
+        }
+
         if (Request::GetProtocolVersion() >= 14.1) {
             $account = new SyncAccount();
             $emailaddresses = new SyncEmailAddresses();
-            $emailaddresses->smtpaddress[] = $this->username;
-            $emailaddresses->primarysmtpaddress = $this->username;
+            $emailaddresses->smtpaddress[] = $email;
+            $emailaddresses->primarysmtpaddress = $email;
             $account->emailaddresses = $emailaddresses;
             $userinformation->accounts[] = $account;
         }
         else {
-            $userinformation->emailaddresses[] = $this->username;
+            $userinformation->emailaddresses[] = $email;
         }
         return true;
     }
