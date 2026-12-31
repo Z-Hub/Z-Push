@@ -1207,7 +1207,9 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
                 // 'draft'
                 $isdraftfolder = ($this->isDraftFolder($folderid));
 
-                if ((isset($overview->draft) && $overview->draft) || $isdraftfolder) {
+                // Only the folder counts. Messages elsewhere can have the \Draft flag too (e.g. after a migration with Outlook).
+                // It has to match StatMessage(), otherwise the message is exported as changed over and over again.
+                if ($isdraftfolder) {
                     $message["draft"] = 1;
                     $message["id"] = $this->getIdFromUid($imapid, $overview->uid);
                 }
@@ -1792,7 +1794,8 @@ class BackendIMAP extends BackendDiff implements ISearchProvider {
         // 'draft'
         $isdraftfolder = ($this->isDraftFolder($folderid));
 
-        if ((isset($overview->draft) && $overview->draft) || $isdraftfolder) {
+        // Only the folder counts, see GetMessageList()
+        if ($isdraftfolder) {
             $entry["draft"] = 1;
         }
         else {
