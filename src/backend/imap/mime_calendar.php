@@ -308,6 +308,28 @@ function parse_meeting_calendar($part, &$output, $is_sent_folder) {
             $output->meetingrequest->alldayevent = 1;
         }
     }
+    // DTEND is optional (RFC 5545), but SyncMeetingRequest needs a valid end time. Otherwise the whole message would be ignored
+    if (isset($output->meetingrequest->starttime)) {
+        if (!isset($output->meetingrequest->endtime)) {
+            $output->meetingrequest->endtime = $output->meetingrequest->starttime;
+            $props = $ical->GetPropertiesByPath('VEVENT/DURATION');
+            if (count($props) == 1) {
+                try {
+                    $endtime = new DateTime("@" . $output->meetingrequest->starttime);
+                    $output->meetingrequest->endtime = $endtime->add(new DateInterval(ltrim($props[0]->Value(), "+")))->getTimestamp();
+                }
+                catch (Exception $e) {
+                    ZLog::Write(LOGLEVEL_DEBUG, sprintf("BackendIMAP->parse_meeting_calendar(): Invalid duration '%s'", $props[0]->Value()));
+                }
+            }
+            elseif (isset($output->meetingrequest->alldayevent)) {
+                $output->meetingrequest->endtime += 86400;
+            }
+        }
+        if ($output->meetingrequest->endtime < $output->meetingrequest->starttime) {
+            $output->meetingrequest->endtime = $output->meetingrequest->starttime;
+        }
+    }
     $props = $ical->GetPropertiesByPath('VEVENT/ORGANIZER');
     if (count($props) == 1) {
         $output->meetingrequest->organizer = str_ireplace("MAILTO:", "", $props[0]->Value());
@@ -427,6 +449,12 @@ function parse_meeting_calendar($part, &$output, $is_sent_folder) {
                 }
             }
         }
+    }
+
+    // Without a definite start (e.g. several events in one invitation) it can't be shown as meeting request, send a normal message
+    if (!isset($output->meetingrequest->starttime)) {
+        unset($output->meetingrequest);
+        $output->messageclass = "IPM.Note";
     }
 
     if ($connected) {
